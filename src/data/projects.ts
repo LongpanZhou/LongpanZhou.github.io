@@ -57,6 +57,16 @@ export const projects: Project[] = [
     featured: true,
   },
   {
+    name: 'quant-trader',
+    description: 'Research library and paper-trading system for leveraged Nasdaq strategies: 46 backtested strategies, a Rust trading engine and a research portal updated daily.',
+    language: 'Python',
+    stars: 0,
+    topics: ['Quant Finance', 'Backtesting'],
+    url: 'https://github.com/LongpanZhou/quant-trader',
+    featured: true,
+    demoUrl: 'https://longpanzhou.github.io/quant-trader/',
+  },
+  {
     name: 'Posthog-Blocker',
     description: 'Block PostHog analytics tracking. Browser extension to prevent PostHog from collecting user data.',
     language: 'JavaScript',

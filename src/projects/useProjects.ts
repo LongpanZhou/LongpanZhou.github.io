@@ -25,9 +25,12 @@ function fromGitHub(repos: GitHubRepo[]): Project[] {
       topics: repo.topics.slice(0, 3).map(titleCase),
       url: repo.html_url,
       featured: false,
-      // No demo link for this site's own repo: it would just link back to the page you are on
+      // No demo link for this site's own repo (the github.io root): it would just link back to the page you are on.
+      // Project pages under it, such as longpanzhou.github.io/quant-trader/, are real demos and keep their link.
       demoUrl:
-        repo.homepage?.startsWith('http') && !/github\.io/i.test(repo.homepage) ? repo.homepage : undefined,
+        repo.homepage?.startsWith('http') && !/^https?:\/\/[^/]+\.github\.io\/?$/i.test(repo.homepage.trim())
+          ? repo.homepage
+          : undefined,
       pushedAt: repo.pushed_at,
     }))
     .sort(
