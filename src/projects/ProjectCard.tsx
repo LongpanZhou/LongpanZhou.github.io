@@ -37,11 +37,21 @@ function ProjectCard({ project }: { project: Project }) {
           >
             GitHub
           </a>
-          {project.demoUrl && (
-            <Link to={project.demoUrl} className="project-card__link project-card__link--demo">
-              Try Demo
-            </Link>
-          )}
+          {project.demoUrl &&
+            (/^https?:\/\//i.test(project.demoUrl) ? (
+              <a
+                href={project.demoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="project-card__link project-card__link--demo"
+              >
+                Try Demo
+              </a>
+            ) : (
+              <Link to={project.demoUrl} className="project-card__link project-card__link--demo">
+                Try Demo
+              </Link>
+            ))}
         </div>
       </div>
     </div>
