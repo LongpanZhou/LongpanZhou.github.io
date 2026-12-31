@@ -27,12 +27,12 @@ interface ReadmeState {
 
 const cacheKey = (repo: string) => `gh-readme-html-v2:${repo}`;
 
-function readCache(repo: string): string | null {
+function readCache(repo: string, anyAge = false): string | null {
   try {
     const raw = localStorage.getItem(cacheKey(repo));
     if (raw) {
       const cached = JSON.parse(raw) as { at: number; html: string };
-      if (Date.now() - cached.at < TTL_MS) return cached.html;
+      if (anyAge || Date.now() - cached.at < TTL_MS) return cached.html;
     }
   } catch {
     /* storage blocked or corrupt: fetch instead */
@@ -74,7 +74,8 @@ export function useRepoReadme(repo: string, enabled = true): ReadmeState {
         setState({ html, loading: false });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ html: null, loading: false });
+        // GitHub cannot be reached: the last README this browser saw, however old
+        if (!controller.signal.aborted) setState({ html: readCache(repo, true), loading: false });
       });
     return () => controller.abort();
   }, [repo, enabled]);
@@ -220,6 +221,16 @@ function dropSpec(x: number, y: number): Omit<OpenReadme, 'id' | 'name' | 'z'> {
   };
 }
 
+// The profile README's place on the left. It ends above the music player when that is in its way.
+function profileSpec(x: number, y: number) {
+  const spec = dropSpec(x, y);
+  const player = document.querySelector('[data-hud-draw="Music player"]')?.getBoundingClientRect();
+  if (player && player.height > 0 && player.left < spec.x + spec.w && player.right > spec.x && player.top > spec.y) {
+    spec.h = Math.max(200, Math.min(spec.h, player.top - 12 - spec.y));
+  }
+  return spec;
+}
+
 // A README panel. It has the same drag and minimize controls as the other boxes, plus a close
 // button, and expands out of the card it was opened from.
 function RepoReadme({
@@ -344,13 +355,15 @@ export default function ProjectsHud({ projects }: { projects: Project[] }) {
       const end = new DOMPoint(24 + 16 + CHIP_W / 2, NAV_HEIGHT + 16 + CHIP_H / 2);
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (reduced) {
-        openReadme(PROFILE_REPO, { ...dropSpec(end.x, end.y), from: undefined });
+        openReadme(PROFILE_REPO, { ...profileSpec(end.x, end.y), from: undefined });
         return;
       }
 
       // Start on the repo's own card when it is on screen, otherwise on the box itself
       const card = document.querySelector<HTMLElement>(`[data-repo="${PROFILE_REPO}"]`);
+      const list = boxRef.current?.querySelector('.rift-doc__grid');
       card?.scrollIntoView({ block: 'nearest' });
+      const shownAt = list?.scrollTop;
       const box = boxRef.current?.getBoundingClientRect();
       const cardRect = card?.getBoundingClientRect();
       const start =
@@ -367,7 +380,10 @@ export default function ProjectsHud({ projects }: { projects: Project[] }) {
         onComplete: () => {
           chip.remove();
           cursor.remove();
-          if (!cancelled) openReadme(PROFILE_REPO, dropSpec(end.x, end.y));
+          if (cancelled) return;
+          openReadme(PROFILE_REPO, profileSpec(end.x, end.y));
+          // Back to the top of the list, unless it has been scrolled by hand since
+          if (list && list.scrollTop === shownAt) list.scrollTo({ top: 0, behavior: 'smooth' });
         },
       });
       tl.to([chip, cursor], { opacity: 1, scale: 1, duration: 0.25, ease: 'power1.out' })
@@ -457,8 +473,19 @@ export default function ProjectsHud({ projects }: { projects: Project[] }) {
         <PanelChrome id="projects-box" label="Projects" resizable fit={false} minWidth={320} minHeight={200} />
         <div className="rift-doc__head">
           <h2 className="rift-doc__title" data-hud-type>Projects</h2>
-          <span className="rift-doc__pill" data-hud-fade>{projects.length} repositories</span>
+          {projects.length > 0 && <span className="rift-doc__pill" data-hud-fade>{projects.length} repositories</span>}
         </div>
+        {projects.length === 0 && (
+          <div className="rift-doc__empty" role="status" data-hud-fade>
+            <div className="rift-doc__empty-heading">Projects could not be loaded from GitHub</div>
+            <div className="rift-doc__empty-sub">
+              Try again in a few minutes, or see them on{' '}
+              <a href={`https://github.com/${GH_USER}?tab=repositories`} target="_blank" rel="noopener noreferrer">
+                github.com/{GH_USER}
+              </a>
+            </div>
+          </div>
+        )}
         <div className="rift-doc__scroll rift-doc__grid" data-nodrag>
           {projects.map((project) => (
             <div

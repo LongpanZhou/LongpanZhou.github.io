@@ -4,8 +4,8 @@
 // (name, description, language, stars, topics), so the whole page costs a
 // single request. The trimmed result is cached in localStorage for a few
 // minutes to stay well under the 60/hour unauthenticated rate limit and to
-// render instantly on repeat visits. If the call fails, callers fall back to
-// the curated list in projects.ts.
+// render instantly on repeat visits. If the call fails, the last list this
+// browser saw is used, however old.
 
 const GH_USER = 'LongpanZhou';
 const CACHE_KEY = 'gh-repos-v1';
@@ -67,11 +67,19 @@ interface RawRepo {
   pushed_at: string;
 }
 
-/** Every owned public repo, trimmed. Throws on network/API failure. */
+/** Every owned public repo, trimmed. Throws if GitHub cannot be reached and no earlier list is cached. */
 export async function fetchRepos(signal?: AbortSignal): Promise<GitHubRepo[]> {
   const cached = readCache();
   if (cached && Date.now() - cached.fetchedAt < TTL_MS) return cached.repos;
+  try {
+    return await fetchFresh(signal);
+  } catch (error) {
+    if (cached && !signal?.aborted) return cached.repos;
+    throw error;
+  }
+}
 
+async function fetchFresh(signal?: AbortSignal): Promise<GitHubRepo[]> {
   const res = await fetch(
     `https://api.github.com/users/${GH_USER}/repos?per_page=100&type=owner&sort=pushed`,
     { signal, headers: { Accept: 'application/vnd.github+json' } },

@@ -263,12 +263,6 @@ html.hud-booting [data-hud-draw].hud-revealed {
   animation: hud-panel-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-@keyframes hud-panel-in {
-  from {
-    opacity: 0;
-  }
-}
-
 .hud-fade {
   /* backwards: the start keyframe applies during the delay, and nothing is
      forced after the end, so inline transforms (button hover) keep working */

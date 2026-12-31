@@ -1877,6 +1877,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
   useEffect(() => {
     const pose = selectedItem ? overrides[selectedItem.id] ?? selectedItem.pose : null
     editorStore.setSnapshot({
+      ready: true,
       panelOpen,
       boxes,
       selected: selectedItem ? names[selectedItem.id] || selectedItem.name : null,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { projects as curated, type Project } from '../data/projects';
+import type { Project } from '../data/projects';
 import { fetchRepos, type GitHubRepo } from '../data/githubRepos';
 
 const titleCase = (slug: string): string =>
@@ -11,8 +11,7 @@ const titleCase = (slug: string): string =>
 
 /**
  * Builds the project list straight from GitHub: name, description, language, stars, topics and
- * homepage all come from the API, so nothing on the page is hand-written. Forks are dropped. The curated list in projects.ts is
- * only the offline fallback when the API cannot be reached.
+ * homepage all come from the API, so nothing on the page is hand-written. Forks are dropped.
  */
 function fromGitHub(repos: GitHubRepo[]): Project[] {
   return repos
@@ -24,7 +23,6 @@ function fromGitHub(repos: GitHubRepo[]): Project[] {
       stars: repo.stars,
       topics: repo.topics.slice(0, 3).map(titleCase),
       url: repo.html_url,
-      featured: false,
       // No demo link for this site's own repo (the github.io root): it would just link back to the page you are on.
       // Project pages under it, such as longpanzhou.github.io/quant-trader/, are real demos and keep their link.
       demoUrl:
@@ -43,12 +41,11 @@ function fromGitHub(repos: GitHubRepo[]): Project[] {
 }
 
 /**
- * The project list plus whether the live fetch is still pending. The curated list is the
- * fallback when GitHub is unreachable; while loading, the page shows a loader instead of the
- * placeholder so nothing jumps when the live list arrives.
+ * The project list plus whether the live fetch is still pending. The list is empty while loading, and
+ * stays so if GitHub cannot be reached and this browser has no earlier list.
  */
 export function useProjects(enabled = true): { projects: Project[]; loading: boolean } {
-  const [list, setList] = useState<Project[]>(curated);
+  const [list, setList] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -57,7 +54,7 @@ export function useProjects(enabled = true): { projects: Project[]; loading: boo
     fetchRepos(controller.signal)
       .then((repos) => setList(fromGitHub(repos)))
       .catch(() => {
-        /* keep curated fallback */
+        /* the page says that the list could not be loaded */
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);

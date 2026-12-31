@@ -1678,21 +1678,9 @@ function SummonersRift() {
 
       {/* Inline CSS for League of Legends style animations */}
       <style>{`
-        @keyframes fadeInCenter {
-          from { opacity: 0; transform: translate(-50%, -50%) scale(0.95); }
-          to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-        }
         @keyframes fadeInBottom {
           from { opacity: 0; transform: translateX(-50%) translateY(12px); }
           to { opacity: 1; transform: translateX(-50%) translateY(0); }
-        }
-        @keyframes hexGlow {
-          0%, 100% { box-shadow: 0 0 20px rgba(200, 170, 110, 0.3), 0 0 40px rgba(10, 200, 255, 0.2), inset 0 0 60px rgba(200, 170, 110, 0.1); }
-          50% { box-shadow: 0 0 30px rgba(200, 170, 110, 0.5), 0 0 60px rgba(10, 200, 255, 0.3), inset 0 0 80px rgba(200, 170, 110, 0.2); }
-        }
-        @keyframes borderPulse {
-          0%, 100% { border-color: rgba(200, 170, 110, 0.6); }
-          50% { border-color: rgba(200, 170, 110, 1); }
         }
         .summoners-rift-test * {
           cursor: url(/cursor.png), auto !important;

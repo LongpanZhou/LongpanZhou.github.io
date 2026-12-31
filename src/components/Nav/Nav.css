@@ -44,7 +44,8 @@
 }
 
 .hex-nav--transparent {
-  background: rgba(1, 10, 19, 0.4);
+  /* Dark enough to read the links on, also over the map's pale sky */
+  background: rgba(1, 10, 19, 0.85);
   backdrop-filter: blur(8px);
 }
 
