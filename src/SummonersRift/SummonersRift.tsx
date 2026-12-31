@@ -1247,6 +1247,8 @@ function SocialLink({ href, title, icon, alt, mobile, external = false }: {
 }
 
 function SummonersRift() {
+  const [noGraphics, setNoGraphics] = useState<unknown>(null)
+  if (noGraphics) throw noGraphics // caught by the SiteBoundary round the map, which says so
   const [isReady, setIsReady] = useState(false)
   // Mount the Three.js Canvas only after the first paint, so the nav bar and
   // loading screen are on screen and interactive before the GLB parse (which
@@ -1725,11 +1727,19 @@ function SummonersRift() {
           far: 600 // the fog is fully opaque by 500
         }}
         shadows
-        gl={{ 
-          powerPreference: mobile ? "default" : "high-performance",  // Mobile: Battery savings
-          stencil: false,
-          depth: true,
-          logarithmicDepthBuffer: true // overlapping map surfaces z-fight without it
+        gl={(defaults) => {
+          try {
+            return new THREE.WebGLRenderer({
+              ...(defaults as THREE.WebGLRendererParameters),
+              powerPreference: mobile ? 'default' : 'high-performance', // Mobile: Battery savings
+              stencil: false,
+              depth: true,
+              logarithmicDepthBuffer: true, // overlapping map surfaces z-fight without it
+            })
+          } catch (error) {
+            setNoGraphics(error) // the browser has no 3D graphics: without this the loading screen would stay up
+            throw error
+          }
         }}
         dpr={ [1, 1.5]}
         onCreated={({ gl }) => {

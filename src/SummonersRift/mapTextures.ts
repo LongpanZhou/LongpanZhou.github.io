@@ -33,19 +33,36 @@ export function onMapMostlySharp(listener: () => void) {
   }
 }
 
-// The renderer that draws the map now, if there is one. A texture that arrives is sent to the graphics
-// card through it at once, on a frame of its own, and not on whichever later frame first looks at it.
-let renderer: THREE.WebGLRenderer | null = null
-const started = new WeakSet<object>()
+type Picture = Partial<ImageBitmap> | null
 
-/** Starts loading the map's full textures (once per map), and returns what to call when the scene goes away. */
+/**
+ * Loads the map's full textures and puts them in place of the small ones. Returns what to call when the
+ * scene goes away.
+ *
+ * Unpacked, a full picture is 16 MB, 1.8 GB for all of them. Once the graphics card has its copy the
+ * page's own is thrown away. The small pictures are kept (they are tiny), and go back in whenever the card
+ * loses its copies: when the scene goes away, or when the browser takes the card away for a while. The
+ * full ones are then loaded again, from the browser's cache.
+ */
 export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
-  renderer = gl
-  const release = () => {
-    if (renderer === gl) renderer = null
+  let stop = sharpen(map, gl)
+  const lost = () => stop()
+  const restored = () => {
+    stop()
+    stop = sharpen(map, gl)
   }
-  if (started.has(map.scene)) return release
-  started.add(map.scene)
+  gl.domElement.addEventListener('webglcontextlost', lost)
+  gl.domElement.addEventListener('webglcontextrestored', restored)
+  return () => {
+    gl.domElement.removeEventListener('webglcontextlost', lost)
+    gl.domElement.removeEventListener('webglcontextrestored', restored)
+    stop()
+  }
+}
+
+function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
+  let live = true
+  const small = new Map<THREE.Texture, unknown>() // the small picture of each texture that wears its full one
 
   // Which picture each texture shows, and how much of the map wears it (in triangle corners)
   const groups = new Map<number, { textures: Set<THREE.Texture>; size: number }>()
@@ -89,22 +106,22 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
     frame = 0
     for (let n = arrived.length > 8 ? 2 : 1; n > 0 && arrived.length > 0; n--) {
       const { textures, image, size } = arrived.shift()!
-      const old = new Set<unknown>()
       for (const texture of textures) {
-        old.add(texture.image)
+        small.set(texture, texture.image)
         texture.dispose() // its storage on the card has the small picture's size: it is made again
         texture.image = image
         texture.needsUpdate = true
-        renderer?.initTexture(texture)
+        // Sent to the card now, on a frame of its own, and not on whichever later frame first looks at it
+        gl.initTexture(texture)
       }
-      old.forEach((small) => (small as Partial<ImageBitmap> | null)?.close?.())
+      ;(image as Picture)?.close?.()
       settle(size)
     }
     if (arrived.length > 0) frame = requestAnimationFrame(place)
   }
 
   const next = () => {
-    const entry = waiting.shift()
+    const entry = live ? waiting.shift() : undefined
     if (!entry) return
     const [image, group] = entry
     map.parser.textureLoader
@@ -112,15 +129,30 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
       .then((loaded) => {
         // The loader gives a bitmap, or in browsers without them a texture that holds an <img>
         const picture = (loaded as THREE.Texture).isTexture ? (loaded as THREE.Texture).image : loaded
+        if (!live) {
+          ;(picture as Picture)?.close?.()
+          return
+        }
         arrived.push({ textures: group.textures, image: picture, size: group.size })
         if (!frame) frame = requestAnimationFrame(place)
       })
       .catch(() => {
-        settle(group.size) // it keeps its small picture
+        if (live) settle(group.size) // it keeps its small picture
       })
       .finally(next)
   }
   if (waiting.length === 0) settle(0)
   for (let i = 0; i < AT_ONCE; i++) next()
-  return release
+
+  return () => {
+    if (!live) return
+    live = false
+    cancelAnimationFrame(frame)
+    arrived.forEach(({ image }) => (image as Picture)?.close?.())
+    small.forEach((image, texture) => {
+      texture.dispose()
+      texture.image = image
+      texture.needsUpdate = true
+    })
+  }
 }

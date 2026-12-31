@@ -181,9 +181,8 @@ function makeAgentCursor(label: string): HTMLDivElement {
 }
 
 // The README's HTML. It is written into the element once per change of the HTML, by hand and
-// not through React's dangerouslySetInnerHTML, and the component is memoised. The map page
-// re-renders about ten times a second (the camera readout), and rewriting the HTML on any of those
-// renders restarts the animated SVG at its first frame.
+// not through React's dangerouslySetInnerHTML, and the component is memoised: rewriting the HTML on
+// a render of the page around it would restart the animated SVG at its first frame.
 const ReadmeBody = memo(function ReadmeBody({ html }: { html: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

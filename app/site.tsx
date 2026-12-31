@@ -1,6 +1,7 @@
 'use client'
 
 import { lazy, Suspense, useSyncExternalStore } from 'react'
+import SiteBoundary from '../src/components/SiteBoundary'
 import { isMobile } from '../src/utils/isMobile'
 import { showsMap } from '../src/utils/showsMap'
 
@@ -22,8 +23,10 @@ const never = () => () => {}
 export default function Site() {
   const desktop = useSyncExternalStore(never, () => !isMobile(), () => false)
   return desktop ? (
-    <Suspense fallback={null}>
-      <App />
-    </Suspense>
+    <SiteBoundary>
+      <Suspense fallback={null}>
+        <App />
+      </Suspense>
+    </SiteBoundary>
   ) : null
 }
