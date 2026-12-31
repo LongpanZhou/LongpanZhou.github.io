@@ -11,7 +11,6 @@ const AT_ONCE = 10 // downloads running side by side
 // The models start to load when this much of the map is sharp. The largest surfaces come first, so it is
 // reached after about 40 of the 112 pictures, or 7 of the 15 MB; the small props sharpen beside the models.
 const ENOUGH = 2 / 3
-const LATE_FRAME = 24 // ms between two frames: at 60 frames a second, one was missed
 
 // What the loader hands back for the map: only the parts used here
 interface LoadedMap {
@@ -102,18 +101,10 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
   }
 
   // At most one texture per frame: sending a 2048 x 2048 picture to the graphics card takes a few
-  // milliseconds, and the camera is flying in meanwhile. After a frame that came late the next one is
-  // left free, so a slower computer keeps moving and only sharpens a little later.
-  let lastFrame = 0
-  let rested = true
-  const place = (now: number) => {
+  // milliseconds, and the camera is flying in meanwhile
+  const place = () => {
     frame = 0
-    const late = now - lastFrame > LATE_FRAME && now - lastFrame < 500
-    lastFrame = now
-    if (late && !rested) {
-      rested = true
-    } else if (arrived.length > 0) {
-      rested = false
+    if (arrived.length > 0) {
       const { textures, image, size } = arrived.shift()!
       for (const texture of textures) {
         small.set(texture, texture.image)

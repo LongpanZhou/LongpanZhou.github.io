@@ -463,6 +463,9 @@ interface HudBox {
 }
 
 interface HudLane {
+  text: string // what the name tag says
+  tagW: number // the tag's size, 0 until it is measured
+  tagH: number
   name: string
   tag: HTMLElement // the cursor's name tag, which also shows what the agent is doing
   node: HTMLDivElement // agent cursor
@@ -603,7 +606,7 @@ class HudDrawer {
         node.style.opacity = '0'
         this.overlay.appendChild(node)
         const tag = node.querySelector<HTMLElement>('.hud-draw__tag') as HTMLElement
-        return { name, tag, node, anchor: null, free: 0, visible: false }
+        return { name, tag, text: '', tagW: 0, tagH: 0, node, anchor: null, free: 0, visible: false }
       })
     }
     this.sizes = new ResizeObserver((entries) => {
@@ -1159,7 +1162,12 @@ class HudDrawer {
 
   // Only writes when the text changed, so a steady tag costs nothing per frame.
   private setTag(lane: HudLane, text: string) {
-    if (lane.tag.textContent !== text) lane.tag.textContent = text
+    if (lane.text === text) return
+    // Its letters are all equally wide, so it only has to be measured again when their number changes.
+    // Measuring makes the browser lay out the page there and then, which is too much for every frame.
+    if (lane.text.length !== text.length) lane.tagW = 0
+    lane.text = text
+    lane.tag.textContent = text
   }
 
   private showLane(lane: HudLane) {
@@ -1180,8 +1188,12 @@ class HudDrawer {
     // Keep the cursor and its name tag on screen, e.g. on the controls box in the bottom-left
     // corner, where the tag would otherwise hang below or beside the viewport.
     const margin = 6
-    const maxX = window.innerWidth - lane.tag.offsetWidth - 16 - margin
-    const maxY = window.innerHeight - lane.tag.offsetHeight - 16 - margin
+    if (!lane.tagW) {
+      lane.tagW = lane.tag.offsetWidth
+      lane.tagH = lane.tag.offsetHeight
+    }
+    const maxX = window.innerWidth - lane.tagW - 16 - margin
+    const maxY = window.innerHeight - lane.tagH - 16 - margin
     const cx = Math.min(Math.max(x, margin), Math.max(margin, maxX))
     const cy = Math.min(Math.max(y, margin), Math.max(margin, maxY))
     lane.node.style.transform = `translate3d(${cx}px, ${cy}px, 0)`
