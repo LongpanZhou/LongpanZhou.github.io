@@ -1,0 +1,20 @@
+/* The page is dark from its first paint. The notice below is all a phone or tablet is shown: the site
+   needs a mouse and a large screen. */
+html { background: #0a1428; }
+body { margin: 0; }
+#mobile-notice { display: none; }
+.is-mobile #mobile-notice {
+  min-height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+  color: #c8aa6e;
+  font-family: "Beaufort for LOL", "Times New Roman", serif;
+}
+#mobile-notice h1 { font-size: 22px; letter-spacing: 3px; text-transform: uppercase; margin: 0; }
+#mobile-notice p { color: #a09b8c; max-width: 320px; line-height: 1.6; margin: 0; }

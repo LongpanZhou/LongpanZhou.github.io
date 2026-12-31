@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import { useLocation } from './router';
 import Nav from './components/Nav/Nav';
 import Loader from './components/Loader';
 import './App.css';
@@ -14,11 +14,21 @@ const Profile = lazy(() => import('./profile/profile'));
 const Clicks = lazy(() => import('./animalclicks/clicks'));
 const BlogPost = lazy(() => import('./blog/BlogPost'));
 
-function AppLayout() {
+// The pages that are not the map
+function page(pathname: string) {
+  if (pathname === '/welcome') return <Welcome />;
+  if (pathname === '/profile') return <Profile />;
+  if (pathname === '/animalclicks') return <Clicks />;
+  return <BlogPost />;
+}
+
+// Phones and tablets never get here: the page shows them a notice and app/site.tsx stops there.
+function App() {
   const location = useLocation();
   // The home map and the Projects view are one scene: the camera moves, the page does not reload
   // Home, Projects, Blog and the PDF viewer (every address the pages below do not claim) are all
-  // the same map, seen from different camera poses
+  // the same map, seen from different camera poses. Any other path is treated as a PDF URL,
+  // e.g. /arxiv.org/pdf/1706.03762
   const PAGES = ['/welcome', '/profile', '/animalclicks'];
   const isPdf = !['/', '/projects', '/blog', ...PAGES].includes(location.pathname) && !location.pathname.startsWith('/blog/');
   const isHome = ['/', '/projects', '/blog'].includes(location.pathname) || isPdf;
@@ -36,29 +46,9 @@ function AppLayout() {
       {/* On the way to the map this is the same screen the map's own loading shows next, bar included,
           so the two follow each other without a cut */}
       <Suspense fallback={isHome ? <Loader label="Loading Summoner's Rift" progress={0} /> : <Loader label="Loading" />}>
-        <Routes>
-          <Route path="/" element={<SummonersRift />} />
-          <Route path="/welcome" element={<div className="page-enter"><Welcome /></div>} />
-          <Route path="/profile" element={<div className="page-enter"><Profile /></div>} />
-          <Route path="/animalclicks" element={<div className="page-enter"><Clicks /></div>} />
-          <Route path="/projects" element={<SummonersRift />} />
-          <Route path="/blog" element={<SummonersRift />} />
-          <Route path="/blog/:slug" element={<div className="page-enter"><BlogPost /></div>} />
-          {/* Any other path is treated as a PDF URL to proxy-render,
-              e.g. /arxiv.org/pdf/1706.03762 */}
-          <Route path="*" element={<SummonersRift />} />
-        </Routes>
+        {isHome ? <SummonersRift /> : <div className="page-enter">{page(location.pathname)}</div>}
       </Suspense>
     </>
-  );
-}
-
-// Phones and tablets never get here: index.html shows them a notice and main.tsx stops there.
-function App() {
-  return (
-    <Router>
-      <AppLayout />
-    </Router>
   );
 }
 

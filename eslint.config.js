@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 
 // ESLint 9 reads this file (the old .eslintrc.cjs is not read any more).
 export default [
-  { ignores: ['dist', 'modelviewer', 'node_modules', 'public', 'scripts', 'eslint.config.js'] },
+  { ignores: ['dist', 'out', '.next', 'next-env.d.ts', 'modelviewer', 'node_modules', 'public', 'scripts', 'eslint.config.js'] },
   {
     files: ['**/*.{ts,tsx}'],
     languageOptions: { parser: tsParser, parserOptions: { ecmaFeatures: { jsx: true } } },

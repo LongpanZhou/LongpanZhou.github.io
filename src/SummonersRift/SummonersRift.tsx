@@ -1,5 +1,5 @@
 import { lazy, Suspense, useRef, useMemo, useState, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation } from '../router'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Grid, useGLTF, useProgress } from '@react-three/drei'
 import * as THREE from 'three'
@@ -2077,10 +2077,10 @@ function SummonersRift() {
             gap: mobile ? '10px' : '15px',
             marginBottom: mobile ? '20px' : '35px'
           }} data-hud-fade data-hud-draw="Links" data-hud-always>
-            <SocialLink href="mailto:patrickzhoul123@gmail.com" title="Email" icon={Email} alt="Email" mobile={mobile} />
-            <SocialLink href="https://github.com/LongpanZhou" title="GitHub" icon={Github} alt="GitHub" mobile={mobile} external />
-            <SocialLink href="https://leetcode.com/u/longpanzhou/" title="LeetCode" icon={Leetcode} alt="LeetCode" mobile={mobile} external />
-            <SocialLink href="https://www.linkedin.com/in/longpan-zhou/" title="LinkedIn" icon={Linkedin} alt="LinkedIn" mobile={mobile} external />
+            <SocialLink href="mailto:patrickzhoul123@gmail.com" title="Email" icon={Email.src} alt="Email" mobile={mobile} />
+            <SocialLink href="https://github.com/LongpanZhou" title="GitHub" icon={Github.src} alt="GitHub" mobile={mobile} external />
+            <SocialLink href="https://leetcode.com/u/longpanzhou/" title="LeetCode" icon={Leetcode.src} alt="LeetCode" mobile={mobile} external />
+            <SocialLink href="https://www.linkedin.com/in/longpan-zhou/" title="LinkedIn" icon={Linkedin.src} alt="LinkedIn" mobile={mobile} external />
           </div>
 
           {/* Divider line */}

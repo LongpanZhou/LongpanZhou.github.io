@@ -19,10 +19,10 @@ import { chromium } from 'playwright-core'
 
 const out = path.resolve(process.argv[2] ?? '../league-of-legends-models')
 const site = process.cwd()
-const origin = process.env.SITE_ORIGIN ?? 'http://localhost:5173'
+const origin = process.env.SITE_ORIGIN ?? 'http://localhost:3000'
 const chrome = process.env.CHROME ?? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 
-const list = await (await fetch(`${origin}/__local-models/list`)).json()
+const list = await (await fetch(`${origin}/local-models/list`)).json()
 // Everything at the top of the folder, and the champions folder
 const top = list.filter((m) => m.path.toLowerCase().endsWith('.glb') && (!m.path.includes('/') || m.path.startsWith('champions/')))
 
@@ -35,7 +35,8 @@ const browser = await chromium.launch({
   args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'],
 })
 const page = await browser.newPage({ viewport: { width: 400, height: 300 } })
-await page.goto(origin, { waitUntil: 'domcontentloaded' })
+await page.goto(`${origin}/model-preview`)
+await page.waitForFunction(() => 'getPreview' in window)
 
 const manifest = []
 let failed = 0
@@ -52,10 +53,7 @@ for (const m of top) {
     process.stdout.write(`${manifest.length}/${top.length}`)
     continue
   }
-  const dataUrl = await page.evaluate(async (url) => {
-    const mod = await import('/src/SummonersRift/modelPreview.ts')
-    return mod.getPreview(url)
-  }, `/__local-models/file/${m.path.split('/').map(encodeURIComponent).join('/')}`)
+  const dataUrl = await page.evaluate((url) => window.getPreview(url), `/local-models/file/${m.path.split('/').map(encodeURIComponent).join('/')}`)
   if (dataUrl && dataUrl.startsWith('data:image/png;base64,')) {
     fs.writeFileSync(path.join(out, 'thumbs', `${name}.png`), Buffer.from(dataUrl.split(',')[1], 'base64'))
     thumb = `thumbs/${name}.png`
