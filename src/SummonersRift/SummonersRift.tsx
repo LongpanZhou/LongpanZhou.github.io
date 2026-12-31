@@ -3,13 +3,14 @@ import { useLocation } from '../router'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Grid, useGLTF, useProgress } from '@react-three/drei'
 import * as THREE from 'three'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import './SummonersRift.css'
 import Email from '../profile/icons/gmail.svg'
 import Linkedin from '../profile/icons/linkedin.svg'
 import Github from '../profile/icons/github.svg'
 import Leetcode from '../profile/icons/leetcode.svg'
 import { isMobile } from '../utils/isMobile'
-import RiftModels from './RiftModels'
+import RiftModels, { downloadModels } from './RiftModels'
 import { mapMostlySharp, onMapMostlySharp, sharpenMap } from './mapTextures'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
@@ -504,8 +505,9 @@ const ARXIV_SPOTS = {
   music: { x: ARXIV_PANELS[1].x, y: ARXIV_PANELS[1].y, d: 11.5, yaw: ARXIV_PANELS[1].yawOffset ?? 0 },
 }
 
-function CameraController({ controlsRef, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
+function CameraController({ controlsRef, mapReady, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
   controlsRef: React.MutableRefObject<any>,
+  mapReady: boolean, // the first fly-in waits for the map, looking down on where it will be
   goingHome: boolean,
   projectsMode: boolean, // any view other than home: the camera holds that view's pose
   freeView: 'blog' | 'arxiv' | null, // a low view (otherwise the Projects view, when projectsMode is set)
@@ -644,6 +646,7 @@ function CameraController({ controlsRef, goingHome, projectsMode, freeView, arxi
   // Set when the camera leaves the Projects view, so the way back home is quick, not cinematic
   const wasProjects = useRef(false)
   const fastReturn = useRef(false)
+  const homeFor = useRef(0) // seconds the camera has been on its way home
   const lookDistance = 30
   
   // Bounding box corners: (35,60,-40), (-170,60,-40), (-170,60,160), (35,60,160)
@@ -754,6 +757,7 @@ function CameraController({ controlsRef, goingHome, projectsMode, freeView, arxi
 
     if (wasProjects.current && !projectsMode) fastReturn.current = true
     wasProjects.current = projectsMode
+    if (projectsMode || !goingHome) homeFor.current = 0
 
     // Gentle shake while the camera is stale. Runs first so every branch below sees the real position.
     shake.update(camera, controlsRef.current?.target ?? null, now, goingHome && !projectsMode)
@@ -930,14 +934,21 @@ function CameraController({ controlsRef, goingHome, projectsMode, freeView, arxi
       }
 
       moveVel.current.set(0, 0, 0)
-      // The slow first fly-in closes 1% of the distance per frame at 60 frames a second; as a rate per
-      // second it takes the same time on any screen
-      const homeK = 1 - Math.exp(-(fastReturn.current ? 1.8 : 0.6) * Math.min(delta, 0.1))
-      camera.position.lerp(homePosition, homeK)
+      if (!mapReady) {
+        camera.lookAt(mapCenter)
+      } else {
+        // Each second closes a share of the distance left, so the camera slows down as it arrives. That share
+        // grows from nothing over the first moments, so it also sets off gently and not at full speed.
+        const dt = Math.min(delta, 0.1)
+        homeFor.current += dt
+        const setOff = THREE.MathUtils.smoothstep(homeFor.current, 0, fastReturn.current ? 0.5 : 1.4)
+        const homeK = 1 - Math.exp(-(fastReturn.current ? 1.8 : 0.9) * setOff * dt)
+        camera.position.lerp(homePosition, homeK)
 
-      tempEuler.current.set(homePitchRad, homeYawRad, 0, 'YXZ')
-      tempQuaternion.current.setFromEuler(tempEuler.current)
-      camera.quaternion.slerp(tempQuaternion.current, homeK)
+        tempEuler.current.set(homePitchRad, homeYawRad, 0, 'YXZ')
+        tempQuaternion.current.setFromEuler(tempEuler.current)
+        camera.quaternion.slerp(tempQuaternion.current, homeK)
+      }
 
       if (controlsRef.current) {
         camera.getWorldDirection(lookTargetVec.current)
@@ -1053,6 +1064,13 @@ const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) =
   const target = loader as unknown as { load: Load; reportsMap?: boolean }
   if (target.reportsMap) return
   target.reportsMap = true
+  // The packed data in the files is unpacked beside the page, by two helpers, and not on the page's own
+  // thread, where a large model stops everything for a tenth of a second or more. drei sets its own unpacker
+  // on every use, which has no helpers, so that is switched off.
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- not a hook, only named like one
+  MeshoptDecoder.useWorkers(2)
+  loader.setMeshoptDecoder(MeshoptDecoder as unknown as Parameters<typeof loader.setMeshoptDecoder>[0])
+  loader.setMeshoptDecoder = () => loader
   const load = target.load.bind(loader)
   target.load = (url, onLoad, onProgress, onError) =>
     load(
@@ -1283,6 +1301,9 @@ function SummonersRift() {
   const [goingHome, setGoingHome] = useState(true)
   const [startCinema, setStartCinema] = useState(false)
   const [showCenterPanel, setShowCenterPanel] = useState(false)
+  // The first fly-in is over, or the visitor went elsewhere. The models are put on the map then: opening
+  // their files would make the flight stutter. Until then they are only downloaded.
+  const [arrived, setArrived] = useState(false)
   // Set by the Profile button, so the profile panel can be reopened without moving the camera
   const [profileOpen, setProfileOpen] = useState(false)
   // /projects is the same map seen from above, with the README and every repo drawn over it
@@ -1310,8 +1331,22 @@ function SummonersRift() {
   // onNearHome callback for CameraController to check distance
   const handleNearHome = useCallback((near: boolean) => {
     setShowCenterPanel(near)
+    if (near) setArrived(true)
   }, [])
   
+  useEffect(() => {
+    if (arrived || !isReady) return
+    if (subView || !goingHome) {
+      setArrived(true)
+      return
+    }
+    const timer = window.setTimeout(() => setArrived(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [arrived, isReady, subView, goingHome])
+  useEffect(() => {
+    if (mapSharp && !arrived) void downloadModels()
+  }, [mapSharp]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Entering the Projects view clears the home panels; leaving it sends the camera back home
   const wasProjectsView = useRef(false)
   useEffect(() => {
@@ -1766,9 +1801,9 @@ function SummonersRift() {
         </Suspense>
 
         {/* Towers, nexuses and champions built from real CC0 models. They are mounted, and so start to
-            download, once the map is up and most of it wears its full textures: about twenty megabytes of
-            models loading from the start would hold the map up. Each one appears as it arrives. */}
-        {mapSharp && (
+            load, once the map is up, most of it wears its full textures and the camera has flown in: about
+            twenty megabytes of models loading from the start would hold the map up. Each one appears as it arrives. */}
+        {mapSharp && arrived && (
           <Suspense fallback={null}>
             {/* The floating tags over the models are off in the arXiv view, and back as they were elsewhere */}
             <RiftModels hideTags={arxivView} />
@@ -1797,6 +1832,7 @@ function SummonersRift() {
         {/* WASD Camera Controller */}
         <CameraController
           controlsRef={controlsRef}
+          mapReady={isReady}
           goingHome={goingHome}
           projectsMode={subView}
           freeView={blogView ? 'blog' : arxivView ? 'arxiv' : null}
