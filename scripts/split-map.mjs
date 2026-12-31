@@ -7,8 +7,9 @@
 //                            this first and shows it.
 //   public/rift-tex/<n>.webp the textures at full size, one file each, byte for byte as they are in the
 //                            source file. The site loads them next and swaps each one in (mapTextures.ts).
-// <n> is the image's index in the file. Nothing but the pictures inside the .glb is changed: the
-// geometry and every other part of it are copied as they are.
+// <n> is the image's index in the file. In rift-lite.glb the materials are also marked as unlit and the
+// normals are left out. No light falls on the map (its pictures have the light painted in), so the normals
+// were never used, and they were a quarter of the download. The rest of the geometry is copied as it is.
 import fs from 'node:fs'
 import path from 'node:path'
 import sharp from 'sharp'
@@ -26,6 +27,34 @@ const bin = glb.subarray(20 + jsonLength + 8, 20 + jsonLength + 8 + glb.readUInt
 // The buffer that is the file's own binary part: the one with no address of its own that is not a
 // stand-in (meshopt leaves an empty stand-in buffer for readers that cannot decode it)
 const own = json.buffers.findIndex((b) => b.uri === undefined && !b.extensions?.EXT_meshopt_compression?.fallback)
+
+// The map is drawn unlit (see SummonersRiftModel), which needs no normals
+for (const material of json.materials) material.extensions = { KHR_materials_unlit: {} }
+json.extensionsUsed = [...json.extensionsUsed.filter((e) => !e.startsWith('KHR_materials_')), 'KHR_materials_unlit']
+const unused = new Set()
+for (const mesh of json.meshes)
+  for (const primitive of mesh.primitives) {
+    unused.add(json.accessors[primitive.attributes.NORMAL]?.bufferView)
+    delete primitive.attributes.NORMAL
+  }
+const accessorsUsed = new Set(json.meshes.flatMap((m) => m.primitives.flatMap((p) => [p.indices, ...Object.values(p.attributes)])))
+for (const i of accessorsUsed) unused.delete(json.accessors[i].bufferView)
+const renumber = (list, keep) => {
+  const to = new Map()
+  const kept = list.filter((_, i) => keep(i) && to.set(i, to.size))
+  return [kept, (i) => to.get(i)]
+}
+const [accessors, accessorTo] = renumber(json.accessors, (i) => accessorsUsed.has(i))
+const [views, viewTo] = renumber(json.bufferViews, (i) => !unused.has(i))
+json.accessors = accessors
+json.bufferViews = views
+for (const a of json.accessors) a.bufferView = viewTo(a.bufferView)
+for (const image of json.images) image.bufferView = viewTo(image.bufferView)
+for (const mesh of json.meshes)
+  for (const p of mesh.primitives) {
+    p.indices = accessorTo(p.indices)
+    for (const k of Object.keys(p.attributes)) p.attributes[k] = accessorTo(p.attributes[k])
+  }
 
 // Every stretch of the binary part that something points at: a buffer view, or the packed data a
 // meshopt buffer view points at instead

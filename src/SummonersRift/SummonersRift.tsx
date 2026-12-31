@@ -1128,51 +1128,16 @@ function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void;
               }
             }
             
-            // VRAM Optimization 3: Material simplification - Mobile vs Desktop
-            const standardMat = material as THREE.MeshStandardMaterial
-            
-            // The map file marks every material as glass (KHR_materials_transmission, factor 1). three.js
-            // draws glass in a separate pass that shows what is behind it, so models behind or under the
-            // map showed through it, with dark patches where they were. Make it a plain solid surface that
-            // looks the same: no diffuse light (glass has none), and the picture as an unlit glow, tinted by
-            // the sky colour it used to be seen against.
-            const glass = material as THREE.MeshPhysicalMaterial
-            if (glass.transmission > 0) {
-              glass.transmission = 0
-              glass.color.set(0x000000)
-              glass.emissive.set(SKY_COLOR)
-              glass.emissiveMap = glass.map
-              glass.emissiveIntensity = 1
-              glass.specularIntensity = 0
-            }
-
-            standardMat.side = THREE.FrontSide
-            standardMat.transparent = false
-            standardMat.opacity = 1.0
-            standardMat.depthWrite = true
-            standardMat.depthTest = true
-            
-            if (mobile) {
-              // Mobile: Remove expensive texture maps entirely
-              if (standardMat.normalMap) standardMat.normalMap = null
-              if (standardMat.roughnessMap) standardMat.roughnessMap = null
-              if (standardMat.metalnessMap) standardMat.metalnessMap = null
-              if (standardMat.aoMap) standardMat.aoMap = null
-              
-              // Set simple constant values for mobile
-              standardMat.roughness = 0.8
-              standardMat.metalness = 0.0
-              standardMat.aoMapIntensity = 0
-            } else {
-              // Desktop: Keep texture maps but optimize
-              if (standardMat.normalMap) {
-                standardMat.normalScale?.set(0.5, 0.5)
-              }
-              
-              // Only set constant values if maps don't exist
-              if (!standardMat.roughnessMap) standardMat.roughness = 0.8
-              if (!standardMat.metalnessMap) standardMat.metalness = 0.0
-            }
+            // The map's pictures have their light painted in, so it is drawn unlit (the file marks its materials
+            // so: scripts/split-map.mjs), tinted by the sky colour it has always been seen against. It is
+            // solid and seen from the front only.
+            const surface = material as THREE.MeshBasicMaterial
+            surface.color.set(SKY_COLOR)
+            surface.side = THREE.FrontSide
+            surface.transparent = false
+            surface.opacity = 1.0
+            surface.depthWrite = true
+            surface.depthTest = true
           }
         }
         
