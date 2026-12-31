@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Profile card preview</title>
+<meta name="description" content="Every version of the animated Claude Code card on Longpan Zhou's GitHub profile.">
+<link rel="icon" href="/favicon.svg">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-serif; color: #1f1e1d; background: #fff; }
+  header { padding: 16px 20px; background: #f3f1ea; border-bottom: 1px solid #dcd9cf; }
+  h1 { margin: 0 0 12px; font-size: 18px; }
+  h1 a { color: inherit; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .row b { flex: 0 0 92px; font-weight: 600; }
+  button { font: inherit; padding: 5px 10px; border: 1px solid #c9c5b8; border-radius: 6px; background: #fff; color: inherit; cursor: pointer; }
+  button:hover { border-color: #b45a3c; }
+  button:focus-visible { outline: 2px solid #b45a3c; outline-offset: 2px; }
+  button[aria-pressed="true"] { background: #b45a3c; border-color: #b45a3c; color: #fff; }
+  main { flex: 1; display: flex; flex-wrap: wrap; }
+  .card { flex: 1 1 480px; padding: 24px; display: flex; justify-content: center; align-items: flex-start; }
+  .dark { background: #0d1117; }
+  img { width: 678px; max-width: 100%; height: auto; aspect-ratio: 678 / 632; }
+  @media (max-width: 560px) { .row b { flex-basis: 100%; } .card { padding: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Every version of <a href="https://github.com/LongpanZhou">my GitHub profile card</a></h1>
+  <div id="groups"></div>
+</header>
+<main>
+  <div class="card dark"><img id="dark" alt="Card in the dark theme"></div>
+  <div class="card"><img id="light" alt="Card in the light theme"></div>
+</main>
+<script>
+  // Cards come live from the Worker. Previews by activity or date don't count as page views.
+  const CARD = "https://claude-pet.patrickzhoul123.workers.dev/pet.svg";
+  const GROUPS = {
+    "Work": { coding: "Coding", debugging: "Debugging", meeting: "Meeting", shipping: "Shipping", coffee: "Coffee break" },
+    "Off hours": { gaming: "Gaming", hacking: "Side project", driving: "Driving", tv: "Watching TV", music: "Music", phone: "On my phone",
+      reading: "Reading", shower: "Shower", cooking: "Cooking", eating: "Eating (random food)", workout: "Workout", sleeping: "Sleeping" },
+    "Chinese": { "2027-02-05": "除夕 New Year's Eve", "2027-02-06": "春节 Lunar New Year", "2027-02-20": "元宵 Lantern", "2027-04-05": "清明 Qingming",
+      "2027-06-09": "端午 Dragon Boat", "2027-08-08": "七夕 Qixi", "2027-09-15": "中秋 Mid-Autumn" },
+    "US / Canada": { "2027-01-01": "New Year's Day", "2027-01-18": "MLK Day", "2027-02-14": "Valentine's", "2027-02-15": "Family Day", "2028-02-29": "Leap Day",
+      "2027-03-17": "St. Patrick's", "2027-03-28": "Easter", "2027-05-24": "Victoria Day", "2027-05-31": "Memorial Day", "2027-07-01": "Canada Day",
+      "2027-07-04": "4th of July", "2027-09-06": "Labour Day", "2027-10-11": "Thanksgiving (CA)", "2027-10-31": "Halloween", "2027-11-11": "Remembrance Day",
+      "2027-11-25": "Thanksgiving (US)", "2027-12-24": "Christmas Eve", "2027-12-25": "Christmas", "2027-12-31": "New Year's Eve" },
+  };
+  const buttons = new Map();
+  const show = (key) => {
+    const what = /^\d/.test(key) ? "date" : "activity";
+    for (const theme of ["dark", "light"]) document.getElementById(theme).src = `${CARD}?theme=${theme}&${what}=${key}&t=${Date.now()}`;
+    buttons.forEach((b, k) => b.setAttribute("aria-pressed", k === key));
+    history.replaceState(null, "", "#" + key);
+  };
+  for (const [name, cards] of Object.entries(GROUPS)) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.append(Object.assign(document.createElement("b"), { textContent: name }));
+    for (const [key, text] of Object.entries(cards)) {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: text, onclick: () => show(key) });
+      buttons.set(key, b);
+      row.append(b);
+    }
+    document.getElementById("groups").append(row);
+  }
+  const first = location.hash.slice(1);
+  show(buttons.has(first) ? first : "coding");
+</script>
+</body>
+</html>
