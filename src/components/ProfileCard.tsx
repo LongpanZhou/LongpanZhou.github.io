@@ -169,16 +169,16 @@ function ProfileCard({ showGoBack = false }: { showGoBack?: boolean }) {
       <div className='lp-card-container'>
         <div className='lp-small-card' data-draw="profile.card" data-draw-kind="tower">
           <div className="lp-rounded-picture">
-            <img src={src} alt={'Picture'} className="lp-rounded-image" />
+            <img src={src.src} alt={'Picture'} className="lp-rounded-image" />
           </div>
           <h1 className="lp-name-text" data-draw="profile.name" data-draw-kind="nexus">Longpan Zhou</h1>
           <hr className="lp-horizontal-line" />
           <h1 className='lp-role-text'>Software Developer</h1>
           <ul className="lp-icon-list" data-draw="profile.links" data-draw-kind="minion">
-            <li><a href="mailto:patrickzhoul123@gmail.com" title="patrickzhoul123@gmail.com"><img className="lp-icon" src={Email} alt="Email" /></a></li>
-            <li><a href="https://github.com/LongpanZhou" target="_blank" rel="noopener noreferrer" title="GitHub"><img className="lp-icon" src={Github} alt="GitHub" /></a></li>
-            <li><a href="https://leetcode.com/u/longpanzhou/" target="_blank" rel="noopener noreferrer" title="LeetCode"><img className="lp-icon" src={Leetcode} alt="LeetCode" /></a></li>
-            <li><a href="https://www.linkedin.com/in/longpan-zhou/" target="_blank" rel="noopener noreferrer" title="LinkedIn"><img className="lp-icon" src={Linkedin} alt="LinkedIn" /></a></li>
+            <li><a href="mailto:patrickzhoul123@gmail.com" title="patrickzhoul123@gmail.com"><img className="lp-icon" src={Email.src} alt="Email" /></a></li>
+            <li><a href="https://github.com/LongpanZhou" target="_blank" rel="noopener noreferrer" title="GitHub"><img className="lp-icon" src={Github.src} alt="GitHub" /></a></li>
+            <li><a href="https://leetcode.com/u/longpanzhou/" target="_blank" rel="noopener noreferrer" title="LeetCode"><img className="lp-icon" src={Leetcode.src} alt="LeetCode" /></a></li>
+            <li><a href="https://www.linkedin.com/in/longpan-zhou/" target="_blank" rel="noopener noreferrer" title="LinkedIn"><img className="lp-icon" src={Linkedin.src} alt="LinkedIn" /></a></li>
           </ul>
         </div>
         <div className='lp-bigger-card' data-draw="profile.about" data-draw-kind="tower">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { Link, useLocation } from '../router';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import PageShell from '../components/PageShell';
@@ -7,7 +7,7 @@ import { blogPosts, getPostBySlug, getReadmeUrl } from '../data/blogPosts';
 import './blog.css';
 
 function BlogPost() {
-  const { slug } = useParams<{ slug: string }>();
+  const slug = useLocation().pathname.split('/')[2];
   const post = slug ? getPostBySlug(slug) : undefined;
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

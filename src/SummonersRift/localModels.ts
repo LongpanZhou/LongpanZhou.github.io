@@ -1,11 +1,13 @@
 // Models for the editor's inventory.
 //
 // On the developer's machine they come from the local models folder, through the dev server (see
-// vite.config.ts). On the live site there is no such folder: the list, a picture of each model and the
+// app/local-models). On the live site there is no such folder: the list, a picture of each model and the
 // models themselves are in the model pack, a repository served through the jsDelivr CDN. Only the
 // pictures and the list are loaded up front. A model is downloaded when someone drops it on the map.
 // The few that already ship with the site (public/models/rift) load from the site itself.
 import { BUNDLED_MODELS } from './modelPack.generated'
+
+const DEV = process.env.NODE_ENV === 'development'
 
 // Pinned to a version (a tag of the repository) so that the CDN never serves a list that does not match the
 // models. When models are added: build the pack, push it, tag it v2, and change the two v1 here.
@@ -35,8 +37,8 @@ export interface DescribedModel {
 // otherwise the model pack.
 export const isBundled = (path: string) => !path.includes('/') && BUNDLED_MODELS.has(path)
 function modelUrl(path: string): string {
-  if (import.meta.env.DEV) return '/__local-models/file/' + path.split('/').map(encodeURIComponent).join('/')
-  if (isBundled(path)) return `${import.meta.env.BASE_URL}models/rift/${encodeURIComponent(path)}`
+  if (DEV) return '/local-models/file/' + path.split('/').map(encodeURIComponent).join('/')
+  if (isBundled(path)) return `/models/rift/${encodeURIComponent(path)}`
   // The pack keeps the folders of the models folder (models/champions/...)
   const inPack = 'models/' + path.split('/').map(encodeURIComponent).join('/')
   return (knownSizes.get(path) ?? 0) > CDN_FILE_LIMIT ? RAW_URL + inPack : PACK_URL + inPack
@@ -114,7 +116,7 @@ export function describeLocalModel(path: string, side?: 'order' | 'chaos'): Desc
 // site: the model pack's list. Empty when neither can be reached.
 export async function fetchLocalModels(): Promise<LocalModel[]> {
   try {
-    if (!import.meta.env.DEV) {
+    if (!DEV) {
       const response = await fetch(`${PACK_URL}models.json`)
       if (!response.ok) return []
       const pack = (await response.json()) as { models?: { path: string; size: number; side?: 'order' | 'chaos'; thumb?: string | null }[] }
@@ -123,7 +125,7 @@ export async function fetchLocalModels(): Promise<LocalModel[]> {
         return { path: m.path, size: m.size, side: m.side, thumb: m.thumb ? PACK_URL + m.thumb : undefined }
       })
     }
-    const response = await fetch('/__local-models/list')
+    const response = await fetch('/local-models/list')
     if (!response.ok) return []
     const list: unknown = await response.json()
     return Array.isArray(list) ? (list as LocalModel[]) : []

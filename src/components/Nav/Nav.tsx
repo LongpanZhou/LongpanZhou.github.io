@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { isPlainClick, Link, navigate, useLocation } from '../../router';
 import type { MouseEvent } from 'react';
 import { leaveThen } from '../../utils/viewTransition';
 import './Nav.css';
@@ -19,11 +19,10 @@ function Nav({ transparent = false }: NavProps) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   // A click on a link first fades out what the current view shows, then goes there
   const go = (to: string) => (e: MouseEvent) => {
     setMenuOpen(false);
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!isPlainClick(e)) return;
     e.preventDefault();
     // The link lights up on the click itself, while the old view is still fading out
     if (to !== pathname && leaveThen(() => navigate(to))) setPending(to);
@@ -36,7 +35,7 @@ function Nav({ transparent = false }: NavProps) {
   const [pending, setPending] = useState<string | null>(null);
   useEffect(() => setPending(null), [pathname]);
   const activeTo = pending ?? navItems.find((item) => here(item.to))?.to ?? null;
-  const linkClass = (to: string) => () => `hex-nav__link${to === activeTo ? ' hex-nav__link--active' : ''}`;
+  const linkClass = (to: string) => `hex-nav__link${to === activeTo ? ' hex-nav__link--active' : ''}`;
 
   // One underline for the whole menu, which slides from the old link to the new one. It is placed
   // under the active link by measuring it, again whenever the bar's size or the font changes.
@@ -74,16 +73,16 @@ function Nav({ transparent = false }: NavProps) {
   return (
     <>
       <nav className={`hex-nav ${transparent ? 'hex-nav--transparent' : 'hex-nav--solid'}`} data-hud-draw="Nav bar">
-        <NavLink to="/" className="hex-nav__brand" onClick={go('/')} data-hud-type>
+        <Link to="/" className="hex-nav__brand" onClick={go('/')} data-hud-type>
           Longpan Zhou
-        </NavLink>
+        </Link>
 
         <ul className="hex-nav__links" data-hud-draw="Menu" ref={linksRef}>
           {navItems.map((item) => (
             <li key={item.to}>
-              <NavLink to={item.to} className={linkClass(item.to)} end={item.to === '/'} onClick={go(item.to)} data-nav-to={item.to}>
+              <Link to={item.to} className={linkClass(item.to)} aria-current={item.to === activeTo ? 'page' : undefined} onClick={go(item.to)} data-nav-to={item.to}>
                 {item.label}
-              </NavLink>
+              </Link>
             </li>
           ))}
           <li
@@ -112,15 +111,15 @@ function Nav({ transparent = false }: NavProps) {
       {/* Mobile fullscreen overlay */}
       <div className={`hex-nav__overlay${menuOpen ? ' hex-nav__overlay--open' : ''}`}>
         {navItems.map((item) => (
-          <NavLink
+          <Link
             key={item.to}
             to={item.to}
             className={linkClass(item.to)}
-            end={item.to === '/'}
+            aria-current={item.to === activeTo ? 'page' : undefined}
             onClick={go(item.to)}
           >
             {item.label}
-          </NavLink>
+          </Link>
         ))}
       </div>
     </>

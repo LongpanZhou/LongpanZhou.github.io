@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from '../router';
 import { Project, languageColors } from '../data/projects';
 
 function ProjectCard({ project }: { project: Project }) {
