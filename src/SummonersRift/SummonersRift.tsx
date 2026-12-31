@@ -10,10 +10,11 @@ import Github from '../profile/icons/github.svg'
 import Leetcode from '../profile/icons/leetcode.svg'
 import { isMobile } from '../utils/isMobile'
 import RiftModels from './RiftModels'
-import { mapTexturesDone, onMapTexturesDone, sharpenMap } from './mapTextures'
+import { mapMostlySharp, onMapMostlySharp, sharpenMap } from './mapTextures'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
 import PositionBox from './PositionBox'
+import { setCameraReadout } from './cameraReadout'
 import LayoutEditorUI from './LayoutEditorUI'
 import { editState } from './riftEdit'
 import { HudDraw } from '../components/DrawFrame'
@@ -503,9 +504,7 @@ const ARXIV_SPOTS = {
   music: { x: ARXIV_PANELS[1].x, y: ARXIV_PANELS[1].y, d: 11.5, yaw: ARXIV_PANELS[1].yawOffset ?? 0 },
 }
 
-function CameraController({ onPositionChange, onRotationChange, controlsRef, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
-  onPositionChange: (pos: { x: number, y: number, z: number }) => void,
-  onRotationChange: (rot: { yaw: number, pitch: number }) => void,
+function CameraController({ controlsRef, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
   controlsRef: React.MutableRefObject<any>,
   goingHome: boolean,
   projectsMode: boolean, // any view other than home: the camera holds that view's pose
@@ -724,17 +723,12 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
     const pitch = THREE.MathUtils.radToDeg(camera.rotation.x)
 
     // The readout shows one decimal, so only report when a shown number changes. Idle
-    // frames then cost nothing instead of re-rendering the page ten times a second.
+    // frames then cost nothing.
     const shown = [camera.position.x, camera.position.y, camera.position.z, yaw, pitch].map((v) => v.toFixed(1)).join()
     if (shown === lastShown.current) return
     lastShown.current = shown
 
-    onPositionChange({
-      x: camera.position.x,
-      y: camera.position.y,
-      z: camera.position.z
-    })
-    onRotationChange({ yaw, pitch })
+    setCameraReadout({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw, pitch })
   }
 
   const checkNearHome = () => {
@@ -1282,10 +1276,8 @@ function SummonersRift() {
     const timer = window.setTimeout(() => setLoaderGone(true), 700)
     return () => window.clearTimeout(timer)
   }, [isReady])
-  // The map's textures are all in at full size
-  const mapSharp = useSyncExternalStore(onMapTexturesDone, mapTexturesDone)
-  const [cameraPos, setCameraPos] = useState({ x: 0, y: 0, z: 0 })
-  const [cameraRotation, setCameraRotation] = useState({ yaw: 0, pitch: 0 })
+  // Most of the map wears its full textures: the models may load now
+  const mapSharp = useSyncExternalStore(onMapMostlySharp, mapMostlySharp)
   const [goingHome, setGoingHome] = useState(true)
   const [startCinema, setStartCinema] = useState(false)
   const [showCenterPanel, setShowCenterPanel] = useState(false)
@@ -1590,8 +1582,8 @@ function SummonersRift() {
   
   // Initialize camera state on mount only
   useEffect(() => {
-    setCameraPos(initialCamera)
-    setCameraRotation({
+    setCameraReadout({
+      ...initialCamera,
       yaw: Math.random() * 360 - 180,
       pitch: -90 + Math.random() * 60
     })
@@ -1706,7 +1698,7 @@ function SummonersRift() {
       `}</style>
       
       {/* Fixed Camera Info - Top Left (below nav bar) */}
-      {!subView && <PositionBox pos={cameraPos} rot={cameraRotation} />}
+      {!subView && <PositionBox />}
 
       {/* Back to Home button removed - nav bar replaces it */}
 
@@ -1740,6 +1732,10 @@ function SummonersRift() {
           logarithmicDepthBuffer: true // overlapping map surfaces z-fight without it
         }}
         dpr={ [1, 1.5]}
+        onCreated={({ gl }) => {
+          // Asking the graphics card whether each shader compiled makes the page wait for it to finish
+          gl.debug.checkShaderErrors = process.env.NODE_ENV === 'development'
+        }}
       >
         {/* Background */}
         <color attach="background" args={[SKY_COLOR]} />
@@ -1772,8 +1768,8 @@ function SummonersRift() {
         </Suspense>
 
         {/* Towers, nexuses and champions built from real CC0 models. They are mounted, and so start to
-            download, once the map and its full textures are in: about twenty megabytes of models loading
-            beside them would hold both up. Each one appears as it arrives. */}
+            download, once the map is up and most of it wears its full textures: about twenty megabytes of
+            models loading from the start would hold the map up. Each one appears as it arrives. */}
         {mapSharp && (
           <Suspense fallback={null}>
             {/* The floating tags over the models are off in the arXiv view, and back as they were elsewhere */}
@@ -1802,8 +1798,6 @@ function SummonersRift() {
 
         {/* WASD Camera Controller */}
         <CameraController
-          onPositionChange={setCameraPos}
-          onRotationChange={setCameraRotation}
           controlsRef={controlsRef}
           goingHome={goingHome}
           projectsMode={subView}

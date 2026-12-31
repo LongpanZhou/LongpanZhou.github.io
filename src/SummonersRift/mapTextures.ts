@@ -8,6 +8,9 @@ import * as THREE from 'three'
 // scripts/split-map.mjs makes both from the one original file.
 const TEX_DIR = '/rift-tex/'
 const AT_ONCE = 10 // downloads running side by side
+// The models start to load when this much of the map is sharp. The largest surfaces come first, so it is
+// reached after about 40 of the 112 pictures, or 7 of the 15 MB; the small props sharpen beside the models.
+const ENOUGH = 2 / 3
 
 // What the loader hands back for the map: only the parts used here
 interface LoadedMap {
@@ -19,11 +22,11 @@ interface LoadedMap {
   }
 }
 
-let done = false
+let mostlySharp = false
 const listeners = new Set<() => void>()
-/** Whether every full texture is in (or has failed, and keeps its small copy). */
-export const mapTexturesDone = () => done
-export function onMapTexturesDone(listener: () => void) {
+/** Whether most of the map wears its full textures (one that failed counts, and keeps its small copy). */
+export const mapMostlySharp = () => mostlySharp
+export function onMapMostlySharp(listener: () => void) {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
@@ -68,13 +71,15 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
 
   // The largest surfaces first: the ground, then the cliffs and walls, down to the small props
   const waiting = [...groups].sort((a, b) => b[1].size - a[1].size)
-  const arrived: { textures: Set<THREE.Texture>; image: unknown }[] = []
-  let left = waiting.length
+  const arrived: { textures: Set<THREE.Texture>; image: unknown; size: number }[] = []
+  const total = waiting.reduce((sum, [, group]) => sum + group.size, 0)
+  let settled = 0
   let frame = 0
 
-  const finish = () => {
-    if (left > 0 || arrived.length > 0 || done) return
-    done = true
+  const settle = (size: number) => {
+    settled += size
+    if (settled < total * ENOUGH || mostlySharp) return
+    mostlySharp = true
     listeners.forEach((listener) => listener())
   }
 
@@ -83,7 +88,7 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
   const place = () => {
     frame = 0
     for (let n = arrived.length > 8 ? 2 : 1; n > 0 && arrived.length > 0; n--) {
-      const { textures, image } = arrived.shift()!
+      const { textures, image, size } = arrived.shift()!
       const old = new Set<unknown>()
       for (const texture of textures) {
         old.add(texture.image)
@@ -93,9 +98,9 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
         renderer?.initTexture(texture)
       }
       old.forEach((small) => (small as Partial<ImageBitmap> | null)?.close?.())
+      settle(size)
     }
     if (arrived.length > 0) frame = requestAnimationFrame(place)
-    else finish()
   }
 
   const next = () => {
@@ -107,19 +112,15 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
       .then((loaded) => {
         // The loader gives a bitmap, or in browsers without them a texture that holds an <img>
         const picture = (loaded as THREE.Texture).isTexture ? (loaded as THREE.Texture).image : loaded
-        arrived.push({ textures: group.textures, image: picture })
+        arrived.push({ textures: group.textures, image: picture, size: group.size })
         if (!frame) frame = requestAnimationFrame(place)
       })
       .catch(() => {
-        // It keeps its small picture
+        settle(group.size) // it keeps its small picture
       })
-      .finally(() => {
-        left--
-        finish()
-        next()
-      })
+      .finally(next)
   }
-  if (left === 0) finish()
+  if (waiting.length === 0) settle(0)
   for (let i = 0; i < AT_ONCE; i++) next()
   return release
 }

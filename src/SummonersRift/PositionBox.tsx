@@ -1,9 +1,5 @@
 import PanelChrome from './PanelChrome'
-
-interface Props {
-  pos: { x: number; y: number; z: number }
-  rot: { yaw: number; pitch: number }
-}
+import { useCameraReadout } from './cameraReadout'
 
 // One line: the live text, and an invisible copy of the widest text it can become, stacked in
 // the same grid cell so the line never changes width.
@@ -17,7 +13,8 @@ function Line({ text, widest }: { text: string; widest: string }) {
 }
 
 // The camera readout, top left. Resizable; after a resize its text grows to fill the box.
-export default function PositionBox({ pos, rot }: Props) {
+export default function PositionBox() {
+  const at = useCameraReadout()
   return (
     <div
       style={{
@@ -43,11 +40,11 @@ export default function PositionBox({ pos, rot }: Props) {
     >
       <PanelChrome id="position" label="Position" resizable fillText minWidth={110} minHeight={34} />
       <Line
-        text={`Position: (${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`}
+        text={`Position: (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`}
         widest="Position: (-000.0, -000.0, -000.0)"
       />
       <Line
-        text={`Yaw: ${rot.yaw.toFixed(1)}° | Pitch: ${rot.pitch.toFixed(1)}°`}
+        text={`Yaw: ${at.yaw.toFixed(1)}° | Pitch: ${at.pitch.toFixed(1)}°`}
         widest="Yaw: -000.0° | Pitch: -000.0°"
       />
     </div>

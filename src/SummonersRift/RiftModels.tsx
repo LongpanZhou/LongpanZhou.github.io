@@ -15,7 +15,7 @@ import { BAKED_POSES } from './riftPoses'
 import { EDITOR_ENABLED, editState, editorStore, loadAdded, loadOpenToolbars, loadDeleted, loadLocked, loadNames, dropStaleLayout, loadOverrides, loadPaths, loadTypeScales, saveAdded, saveOpenToolbars, saveDeleted, saveLocked, saveNames, saveOverrides, savePaths, saveTypeScales } from './riftEdit'
 import type { AddedEntry, InventoryTile, PathPoints, Pose } from './riftEdit'
 import ModelBoundary from './ModelBoundary'
-import { useModelSleep, useSleepyAnimations } from './modelSleep'
+import { useModelSleep, useSleepyAnimations, viewRadius } from './modelSleep'
 import './RiftLock.css'
 
 // Turrets, nexus and monsters come from League of Legends game assets in public/models/rift.
@@ -471,6 +471,17 @@ function fitToHeight(source: THREE.Object3D, height: number, tint?: string): THR
   copy.position.y -= box.min.y
   copy.position.z -= center.z
   holder.scale.setScalar(height / Math.max(size.y, 1e-6))
+  // The sphere a rigged mesh is tested against to see whether it is in view. Left alone, three.js works it
+  // out for every copy on its first frame, by moving every vertex with its bones: a stall of a few hundred
+  // milliseconds when sixty models appear. It is the sphere the model sleeps by instead, which leaves room
+  // for the animations, and every copy takes it over.
+  holder.updateMatrixWorld(true)
+  copy.traverse((obj) => {
+    const mesh = obj as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh) return
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, height / 2, 0), viewRadius(height))
+    mesh.boundingSphere.applyMatrix4(mesh.matrixWorld.clone().invert())
+  })
   return holder
 }
 
