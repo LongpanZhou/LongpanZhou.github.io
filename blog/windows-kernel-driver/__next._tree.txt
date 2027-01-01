@@ -1,5 +1,9 @@
-:HL["/_next/static/chunks/27ucfnls2zn4x.css","style"]
-:HL["/_next/static/chunks/2j5_enavchm7t.css","style"]
+:HL["/_next/static/chunks/31b9n-b76uaja.css","style"]
+:HL["/_next/static/chunks/08rywvpo_mh1e.css","style"]
+:HL["/_next/static/media/AlegreyaSans_400-s.p.28t2_pc6lv_06.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/media/AlegreyaSans_500-s.p.392s89hh6cue7.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/media/AlegreyaSans_700-s.p.3czaq2i0a43e-.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/_next/static/media/Cinzel_400_900-s.p.2cu9iw-l3ih8o.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":{"n":"path","t":"oc","k":"blog/windows-kernel-driver","s":["local-models","model-preview"]},"h":131168,"c":"$Q2"}]]
-0:{"b":"nzDs6lMnBVbA6-p_bU_eL","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
+0:{"b":"wNUrdjqCQwBONQo7tnXC5","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
