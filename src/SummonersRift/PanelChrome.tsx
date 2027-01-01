@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
+import { leavePanel, morphPanel } from '../utils/panelMotion'
 
 // A drag handle and minimize button for a HUD panel. Render it as a child of the panel: it
 // finds the panel through its parent element. Dragging uses the CSS `translate` property, which
@@ -225,6 +226,8 @@ export default function PanelChrome({
     }
     // The drawn HUD boxes follow at once, so a collapsed panel does not keep its big box
     window.dispatchEvent(new Event('hud-relayout'))
+    if (morphFrom.current) morphPanel(panel, morphFrom.current)
+    morphFrom.current = null
     return () => panel.classList.remove('panel-min')
   }, [min, id])
 
@@ -233,6 +236,7 @@ export default function PanelChrome({
   const justDragged = useRef(false) // a drag started on the button must not also toggle it
   // Where the collapsed box sat when it was opened, so closing it puts it back exactly there
   const pillOffset = useRef<{ x: number; y: number } | null>(null)
+  const morphFrom = useRef<DOMRect | null>(null) // where the panel was when it was last folded or opened
 
   // Starts a drag. From the handle it moves at once. From the panel body it waits for a few
   // pixels of movement, so plain clicks on the panel still work.
@@ -494,12 +498,13 @@ export default function PanelChrome({
 
   const toggle = () => {
     if (justDragged.current) return
+    const panel = bar.current?.parentElement
     if (onHide) {
-      onHide()
+      leavePanel(panel, onHide)
       return
     }
     const next = !min
-    const panel = bar.current?.parentElement
+    if (panel) morphFrom.current = panel.getBoundingClientRect()
     if (!next) {
       // Opening up: the box may be nudged to fit on screen, so remember where the pill was
       pillOffset.current = { ...offset.current }
@@ -535,7 +540,7 @@ export default function PanelChrome({
           type="button"
           className="panel-chrome__close"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={onClose}
+          onClick={() => leavePanel(bar.current?.parentElement, onClose)}
           aria-label={`Close ${label}`}
         >
           ✕

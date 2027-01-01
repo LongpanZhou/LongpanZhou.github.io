@@ -98,6 +98,7 @@ export interface InventoryTile {
 }
 
 export interface EditorSnapshot {
+  ready: boolean // the canvas has published its state; until then there is nothing to show
   panelOpen: boolean // the editor panel is expanded (otherwise it is the small pill)
   boxes: boolean // the floating boxes over the models are shown
   selected: string | null // name of the selected entity
@@ -109,7 +110,7 @@ export interface EditorSnapshot {
   download: { name: string; progress: number } | null // a model being downloaded for the map (progress -1: it failed)
 }
 
-let snapshot: EditorSnapshot = { panelOpen: false, boxes: false, selected: null, readout: null, exported: '{}', count: 0, deleted: 0, inventory: [], download: null }
+let snapshot: EditorSnapshot = { ready: false, panelOpen: false, boxes: false, selected: null, readout: null, exported: '{}', count: 0, deleted: 0, inventory: [], download: null }
 const listeners = new Set<() => void>()
 
 // The canvas (RiftModels) owns the layout state and publishes it here. The page UI reads it

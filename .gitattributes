@@ -1,0 +1,3 @@
+# Never treat these as text: a changed line ending would break them
+*.bin binary
+*.glb binary

@@ -16,6 +16,10 @@ import * as THREE from 'three'
 const FAR = 70 // world units from the camera
 const FAR_STEP = 1 / 30 // seconds between a far model's updates
 
+// A generous sphere round a model of this height: an animation reaches well outside the standing pose (a
+// dragon's wings, Baron rising), and the camera may have moved a little since the view was read
+export const viewRadius = (height: number) => height * 2.5 + 4
+
 // The camera's view, worked out once per frame and shared by every model
 const frustum = new THREE.Frustum()
 const viewProjection = new THREE.Matrix4()
@@ -55,12 +59,10 @@ export function useModelSleep(root: { current: THREE.Object3D | null }, height: 
       viewProjection.multiplyMatrices(camera.projectionMatrix, viewInverse.copy(camera.matrixWorld).invert())
       frustum.setFromProjectionMatrix(viewProjection)
     }
-    // A generous sphere round the model: an animation reaches well outside the standing pose (a
-    // dragon's wings, Baron rising), and the camera may have moved a little since the view was read
     const scale = parent.matrixWorld.getMaxScaleOnAxis()
     sphere.center.setFromMatrixPosition(parent.matrixWorld)
     sphere.center.y += (height * scale) / 2
-    sphere.radius = (height * 2.5 + 4) * scale
+    sphere.radius = viewRadius(height) * scale
     if (!frustum.intersectsSphere(sphere)) {
       awake.current = false
       waited.current = 0

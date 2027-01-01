@@ -1,4 +1,4 @@
-import { Suspense, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -15,7 +15,7 @@ import { BAKED_POSES } from './riftPoses'
 import { EDITOR_ENABLED, editState, editorStore, loadAdded, loadOpenToolbars, loadDeleted, loadLocked, loadNames, dropStaleLayout, loadOverrides, loadPaths, loadTypeScales, saveAdded, saveOpenToolbars, saveDeleted, saveLocked, saveNames, saveOverrides, savePaths, saveTypeScales } from './riftEdit'
 import type { AddedEntry, InventoryTile, PathPoints, Pose } from './riftEdit'
 import ModelBoundary from './ModelBoundary'
-import { useModelSleep, useSleepyAnimations } from './modelSleep'
+import { useModelSleep, useSleepyAnimations, viewRadius } from './modelSleep'
 import './RiftLock.css'
 
 // Turrets, nexus and monsters come from League of Legends game assets in public/models/rift.
@@ -471,6 +471,17 @@ function fitToHeight(source: THREE.Object3D, height: number, tint?: string): THR
   copy.position.y -= box.min.y
   copy.position.z -= center.z
   holder.scale.setScalar(height / Math.max(size.y, 1e-6))
+  // The sphere a rigged mesh is tested against to see whether it is in view. Left alone, three.js works it
+  // out for every copy on its first frame, by moving every vertex with its bones: a stall of a few hundred
+  // milliseconds when sixty models appear. It is the sphere the model sleeps by instead, which leaves room
+  // for the animations, and every copy takes it over.
+  holder.updateMatrixWorld(true)
+  copy.traverse((obj) => {
+    const mesh = obj as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh) return
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, height / 2, 0), viewRadius(height))
+    mesh.boundingSphere.applyMatrix4(mesh.matrixWorld.clone().invert())
+  })
   return holder
 }
 
@@ -489,12 +500,35 @@ function fittedInstance(url: string, source: THREE.Object3D, height: number, tin
   return copy
 }
 
+// Hides a model until the graphics card has its shaders ready, which it prepares in the background. Drawn
+// at once, the first model of each kind would hold up the page until they are done.
+function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE.Object3D) {
+  const { gl, camera, scene } = useThree()
+  useLayoutEffect(() => {
+    const object = group.current
+    if (!object) return
+    let waiting = true
+    const show = () => {
+      if (waiting) object.visible = true
+      waiting = false
+    }
+    object.visible = false
+    gl.compileAsync(model, camera, scene).then(show, show)
+    const timer = window.setTimeout(show, 1500) // never kept hidden for longer
+    return () => {
+      show()
+      window.clearTimeout(timer)
+    }
+  }, [group, model, gl, camera, scene])
+}
+
 // A static League model, fitted to `height` and tinted when a team colour is given.
 function FittedModel({ url, height, tint, entityId }: { url: string; height: number; tint?: string; entityId?: string }) {
   const gltf = useGLTF(url)
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height, tint), [url, gltf, height, tint])
   const group = useRef<THREE.Group>(null)
   useModelSleep(group, height) // out of view, its bones are left alone
+  useShadersFirst(group, scene)
   const pop = usePop(group, true) // it grows in when the site has loaded
   useEffect(() => {
     if (!entityId) return
@@ -572,6 +606,7 @@ function MonsterModel({
   const root = useRef<THREE.Group>(null)
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height), [url, gltf, height])
   const { awake, step } = useModelSleep(root, height) // out of view, it neither animates nor updates its bones
+  useShadersFirst(root, scene)
   const { actions, mixer } = useSleepyAnimations(gltf.animations, root, awake, step)
   const plan = useMemo(() => planClips(gltf.animations.map((a) => a.name), clip), [gltf.animations, clip])
   const epic = useMemo(() => isEpicModel(url), [url])
@@ -1394,6 +1429,56 @@ function RouteLine({ points, y, active }: { points: PathPoints; y: number; activ
   )
 }
 
+const modelUrl = (item: Item) =>
+  item.monster ? `${M}${item.monster.file}` : item.url ?? (item.kind === 'nexus' ? NEXUS_MODEL : TURRET)
+
+/**
+ * Downloads the files of the models on the map without opening them, so the browser has them when they are
+ * put on it. Opening them is what takes the computer's time; downloading does not.
+ */
+export async function downloadModels() {
+  const gone = new Set(loadDeleted(DEFAULT_DELETED))
+  const items = [...ITEMS.filter((i) => !gone.has(i.id)), ...loadAdded(DEFAULT_ADDED).map(itemFromEntry)]
+  const urls = new Set(items.filter((i): i is Item => i !== null).map(modelUrl))
+  const parts = new Set<string>()
+  await Promise.all(
+    [...urls].map(async (url) => {
+      try {
+        const file = await (await fetch(url)).arrayBuffer()
+        // Some models keep data they have in common in files of its own (scripts/share-model-parts.mjs),
+        // named in the list at the start of the model. Those lists are short.
+        const length = new DataView(file).getUint32(12, true)
+        if (length > 400_000) return
+        const { buffers = [] } = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 20, length))) as { buffers?: { uri?: string }[] }
+        for (const { uri } of buffers) {
+          if (!uri || uri.startsWith('data:') || parts.has(uri)) continue
+          parts.add(uri)
+          await (await fetch(new URL(uri, new URL(url, window.location.href)))).arrayBuffer()
+        }
+      } catch {
+        // The loader asks for it again, and reports it if it is really missing
+      }
+    }),
+  )
+}
+
+// The models are put on the map a few at a time: sixty at once, each with its floating box, is a stall
+const FIRST_MODELS = 6
+const MORE_MODELS = 4
+function useGradually(total: number) {
+  const [shown, setShown] = useState(FIRST_MODELS)
+  const all = shown >= total
+  useEffect(() => {
+    if (all) {
+      setShown(Infinity) // models added later are not held back
+      return
+    }
+    const timer = window.setTimeout(() => setShown((n) => n + MORE_MODELS), 80)
+    return () => window.clearTimeout(timer)
+  }, [shown, all])
+  return shown
+}
+
 // hideTags turns the floating tags over the models (and the editing that goes with them) off for
 // as long as it is set, without touching the saved setting, so it comes back as it was.
 export default function RiftModels({ hideTags = false }: { hideTags?: boolean }) {
@@ -1481,6 +1566,8 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
     const custom = added.map(itemFromEntry).filter((i): i is Item => i !== null)
     return [...ITEMS.filter((i) => !gone.has(i.id)), ...custom]
   }, [added, deleted, localTiles])
+
+  const shown = useGradually(items.length)
 
   const poseOf = useCallback((item: Item): Pose => overrides[item.id] ?? item.pose, [overrides])
   const selectedItem = useMemo(() => items.find((i) => i.id === selected) ?? null, [items, selected])
@@ -1866,6 +1953,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
   useEffect(() => {
     const pose = selectedItem ? overrides[selectedItem.id] ?? selectedItem.pose : null
     editorStore.setSnapshot({
+      ready: true,
       panelOpen,
       boxes,
       selected: selectedItem ? names[selectedItem.id] || selectedItem.name : null,
@@ -1914,7 +2002,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
     <LockContext.Provider value={setLock}>
       <EditContext.Provider value={editValue}>
         <group>
-          {items.map((item) => (
+          {items.slice(0, shown).map((item) => (
             <Placed key={item.id} item={item} pose={poseOf(item)} />
           ))}
           {EDITOR_ENABLED && <DropMarker />}

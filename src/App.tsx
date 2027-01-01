@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { useLocation } from './router';
 import Nav from './components/Nav/Nav';
 import Loader from './components/Loader';
+import SiteBoundary from './components/SiteBoundary';
 import './App.css';
 import './components/TargetLock.css';
 
@@ -45,9 +46,11 @@ function App() {
       <Nav transparent={isHome} />
       {/* On the way to the map this is the same screen the map's own loading shows next, bar included,
           so the two follow each other without a cut */}
-      <Suspense fallback={isHome ? <Loader label="Loading Summoner's Rift" progress={0} /> : <Loader label="Loading" />}>
-        {isHome ? <SummonersRift /> : <div className="page-enter">{page(location.pathname)}</div>}
-      </Suspense>
+      <SiteBoundary key={isHome ? 'map' : location.pathname}>
+        <Suspense fallback={isHome ? <Loader label="Loading Summoner's Rift" progress={0} /> : <Loader label="Loading" />}>
+          {isHome ? <SummonersRift /> : <div className="page-enter">{page(location.pathname)}</div>}
+        </Suspense>
+      </SiteBoundary>
     </>
   );
 }

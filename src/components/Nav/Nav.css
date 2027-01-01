@@ -44,8 +44,9 @@
 }
 
 .hex-nav--transparent {
-  background: rgba(1, 10, 19, 0.4);
-  backdrop-filter: blur(8px);
+  /* Dark enough to read the links on, also over the map's pale sky. No blur behind it: the map moves on
+     every frame, so the browser would have to blur it again on every frame. */
+  background: rgba(1, 10, 19, 0.88);
 }
 
 .hex-nav__brand {

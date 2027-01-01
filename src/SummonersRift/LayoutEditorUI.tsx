@@ -162,7 +162,7 @@ export default function LayoutEditorUI() {
       window.clearTimeout(end)
     }
   }, [snap.panelOpen, hintDone, pageReady])
-  if (!EDITOR_ENABLED) return null
+  if (!EDITOR_ENABLED || !snap.ready) return null
 
   const button: CSSProperties = {
     background: 'rgba(10, 200, 255, 0.12)',
@@ -323,6 +323,7 @@ export default function LayoutEditorUI() {
     <div
       ref={panel}
       data-hud-draw="Layout editor"
+      data-hud-order={0.35}
       className="layout-editor hud-box"
       style={{
         position: 'fixed',

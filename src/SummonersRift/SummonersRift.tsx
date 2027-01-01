@@ -3,17 +3,20 @@ import { useLocation } from '../router'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Grid, useGLTF, useProgress } from '@react-three/drei'
 import * as THREE from 'three'
+import { leavePanel } from '../utils/panelMotion'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import './SummonersRift.css'
 import Email from '../profile/icons/gmail.svg'
 import Linkedin from '../profile/icons/linkedin.svg'
 import Github from '../profile/icons/github.svg'
 import Leetcode from '../profile/icons/leetcode.svg'
 import { isMobile } from '../utils/isMobile'
-import RiftModels from './RiftModels'
-import { mapTexturesDone, onMapTexturesDone, sharpenMap } from './mapTextures'
+import RiftModels, { downloadModels } from './RiftModels'
+import { mapMostlySharp, onMapMostlySharp, sharpenMap } from './mapTextures'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
 import PositionBox from './PositionBox'
+import { setCameraReadout } from './cameraReadout'
 import LayoutEditorUI from './LayoutEditorUI'
 import { editState } from './riftEdit'
 import { HudDraw } from '../components/DrawFrame'
@@ -256,7 +259,7 @@ function MusicPlayer({
           }
         : undefined
     }
-    {...(music3d ? {} : { 'data-hud-draw': 'Music player', 'data-hud-always': true })}>
+    {...(music3d ? {} : { 'data-hud-draw': 'Music player', 'data-hud-always': true, 'data-hud-order': 0.35 })}>
       {/* Each view keeps its own position, size and collapsed state for the player. The chrome is rebuilt
           when the view changes (the key), while the player and its audio keep playing. Both start in
           the bottom-left corner: the ids are new, so no position saved for the old corner applies. */}
@@ -503,10 +506,12 @@ const ARXIV_SPOTS = {
   music: { x: ARXIV_PANELS[1].x, y: ARXIV_PANELS[1].y, d: 11.5, yaw: ARXIV_PANELS[1].yawOffset ?? 0 },
 }
 
-function CameraController({ onPositionChange, onRotationChange, controlsRef, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
-  onPositionChange: (pos: { x: number, y: number, z: number }) => void,
-  onRotationChange: (rot: { yaw: number, pitch: number }) => void,
+// How long after a view is opened its panel comes: just enough for the camera to be under way
+const VIEW_PANEL_MS = 120
+
+function CameraController({ controlsRef, mapReady, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
   controlsRef: React.MutableRefObject<any>,
+  mapReady: boolean, // the first fly-in waits for the map, looking down on where it will be
   goingHome: boolean,
   projectsMode: boolean, // any view other than home: the camera holds that view's pose
   freeView: 'blog' | 'arxiv' | null, // a low view (otherwise the Projects view, when projectsMode is set)
@@ -645,6 +650,7 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
   // Set when the camera leaves the Projects view, so the way back home is quick, not cinematic
   const wasProjects = useRef(false)
   const fastReturn = useRef(false)
+  const homeFor = useRef(0) // seconds the camera has been on its way home
   const lookDistance = 30
   
   // Bounding box corners: (35,60,-40), (-170,60,-40), (-170,60,160), (35,60,160)
@@ -724,17 +730,12 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
     const pitch = THREE.MathUtils.radToDeg(camera.rotation.x)
 
     // The readout shows one decimal, so only report when a shown number changes. Idle
-    // frames then cost nothing instead of re-rendering the page ten times a second.
+    // frames then cost nothing.
     const shown = [camera.position.x, camera.position.y, camera.position.z, yaw, pitch].map((v) => v.toFixed(1)).join()
     if (shown === lastShown.current) return
     lastShown.current = shown
 
-    onPositionChange({
-      x: camera.position.x,
-      y: camera.position.y,
-      z: camera.position.z
-    })
-    onRotationChange({ yaw, pitch })
+    setCameraReadout({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw, pitch })
   }
 
   const checkNearHome = () => {
@@ -748,7 +749,8 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
     const dx = camera.position.x - homePosition.x
     const dy = camera.position.y - homePosition.y
     const dz = camera.position.z - homePosition.z
-    const near = (dx * dx + dy * dy + dz * dz) < 16
+    // Early enough that the profile is being drawn while the camera slows down, not after it has stopped
+    const near = (dx * dx + dy * dy + dz * dz) < 100
     if (near !== wasNearHome.current) {
       wasNearHome.current = near
       onNearHome(near)
@@ -760,6 +762,7 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
 
     if (wasProjects.current && !projectsMode) fastReturn.current = true
     wasProjects.current = projectsMode
+    if (projectsMode || !goingHome) homeFor.current = 0
 
     // Gentle shake while the camera is stale. Runs first so every branch below sees the real position.
     shake.update(camera, controlsRef.current?.target ?? null, now, goingHome && !projectsMode)
@@ -936,14 +939,21 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
       }
 
       moveVel.current.set(0, 0, 0)
-      // The slow first fly-in closes 1% of the distance per frame at 60 frames a second; as a rate per
-      // second it takes the same time on any screen
-      const homeK = 1 - Math.exp(-(fastReturn.current ? 1.8 : 0.6) * Math.min(delta, 0.1))
-      camera.position.lerp(homePosition, homeK)
+      if (!mapReady) {
+        camera.lookAt(mapCenter)
+      } else {
+        // Each second closes a share of the distance left, so the camera slows down as it arrives. That share
+        // grows from nothing over the first moments, so it also sets off gently and not at full speed.
+        const dt = Math.min(delta, 0.1)
+        homeFor.current += dt
+        const setOff = THREE.MathUtils.smoothstep(homeFor.current, 0, fastReturn.current ? 0.5 : 1.4)
+        const homeK = 1 - Math.exp(-(fastReturn.current ? 1.8 : 0.9) * setOff * dt)
+        camera.position.lerp(homePosition, homeK)
 
-      tempEuler.current.set(homePitchRad, homeYawRad, 0, 'YXZ')
-      tempQuaternion.current.setFromEuler(tempEuler.current)
-      camera.quaternion.slerp(tempQuaternion.current, homeK)
+        tempEuler.current.set(homePitchRad, homeYawRad, 0, 'YXZ')
+        tempQuaternion.current.setFromEuler(tempEuler.current)
+        camera.quaternion.slerp(tempQuaternion.current, homeK)
+      }
 
       if (controlsRef.current) {
         camera.getWorldDirection(lookTargetVec.current)
@@ -955,7 +965,8 @@ function CameraController({ onPositionChange, onRotationChange, controlsRef, goi
 
       throttledUpdate(now)
       checkNearHome()
-      if (fastReturn.current && camera.position.distanceToSquared(homePosition) < 16) fastReturn.current = false
+      // Kept until it is really there: changing the pace on the way is felt as a jolt
+      if (fastReturn.current && camera.position.distanceToSquared(homePosition) < 0.01) fastReturn.current = false
       return
     }
 
@@ -1059,6 +1070,13 @@ const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) =
   const target = loader as unknown as { load: Load; reportsMap?: boolean }
   if (target.reportsMap) return
   target.reportsMap = true
+  // The packed data in the files is unpacked beside the page, by two helpers, and not on the page's own
+  // thread, where a large model stops everything for a tenth of a second or more. drei sets its own unpacker
+  // on every use, which has no helpers, so that is switched off.
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- not a hook, only named like one
+  MeshoptDecoder.useWorkers(2)
+  loader.setMeshoptDecoder(MeshoptDecoder as unknown as Parameters<typeof loader.setMeshoptDecoder>[0])
+  loader.setMeshoptDecoder = () => loader
   const load = target.load.bind(loader)
   target.load = (url, onLoad, onProgress, onError) =>
     load(
@@ -1128,51 +1146,16 @@ function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void;
               }
             }
             
-            // VRAM Optimization 3: Material simplification - Mobile vs Desktop
-            const standardMat = material as THREE.MeshStandardMaterial
-            
-            // The map file marks every material as glass (KHR_materials_transmission, factor 1). three.js
-            // draws glass in a separate pass that shows what is behind it, so models behind or under the
-            // map showed through it, with dark patches where they were. Make it a plain solid surface that
-            // looks the same: no diffuse light (glass has none), and the picture as an unlit glow, tinted by
-            // the sky colour it used to be seen against.
-            const glass = material as THREE.MeshPhysicalMaterial
-            if (glass.transmission > 0) {
-              glass.transmission = 0
-              glass.color.set(0x000000)
-              glass.emissive.set(SKY_COLOR)
-              glass.emissiveMap = glass.map
-              glass.emissiveIntensity = 1
-              glass.specularIntensity = 0
-            }
-
-            standardMat.side = THREE.FrontSide
-            standardMat.transparent = false
-            standardMat.opacity = 1.0
-            standardMat.depthWrite = true
-            standardMat.depthTest = true
-            
-            if (mobile) {
-              // Mobile: Remove expensive texture maps entirely
-              if (standardMat.normalMap) standardMat.normalMap = null
-              if (standardMat.roughnessMap) standardMat.roughnessMap = null
-              if (standardMat.metalnessMap) standardMat.metalnessMap = null
-              if (standardMat.aoMap) standardMat.aoMap = null
-              
-              // Set simple constant values for mobile
-              standardMat.roughness = 0.8
-              standardMat.metalness = 0.0
-              standardMat.aoMapIntensity = 0
-            } else {
-              // Desktop: Keep texture maps but optimize
-              if (standardMat.normalMap) {
-                standardMat.normalScale?.set(0.5, 0.5)
-              }
-              
-              // Only set constant values if maps don't exist
-              if (!standardMat.roughnessMap) standardMat.roughness = 0.8
-              if (!standardMat.metalnessMap) standardMat.metalness = 0.0
-            }
+            // The map's pictures have their light painted in, so it is drawn unlit (the file marks its materials
+            // so: scripts/split-map.mjs), tinted by the sky colour it has always been seen against. It is
+            // solid and seen from the front only.
+            const surface = material as THREE.MeshBasicMaterial
+            surface.color.set(SKY_COLOR)
+            surface.side = THREE.FrontSide
+            surface.transparent = false
+            surface.opacity = 1.0
+            surface.depthWrite = true
+            surface.depthTest = true
           }
         }
         
@@ -1288,6 +1271,8 @@ function SocialLink({ href, title, icon, alt, mobile, external = false }: {
 }
 
 function SummonersRift() {
+  const [noGraphics, setNoGraphics] = useState<unknown>(null)
+  if (noGraphics) throw noGraphics // caught by the SiteBoundary round the map, which says so
   const [isReady, setIsReady] = useState(false)
   // Mount the Three.js Canvas only after the first paint, so the nav bar and
   // loading screen are on screen and interactive before the GLB parse (which
@@ -1317,13 +1302,14 @@ function SummonersRift() {
     const timer = window.setTimeout(() => setLoaderGone(true), 700)
     return () => window.clearTimeout(timer)
   }, [isReady])
-  // The map's textures are all in at full size
-  const mapSharp = useSyncExternalStore(onMapTexturesDone, mapTexturesDone)
-  const [cameraPos, setCameraPos] = useState({ x: 0, y: 0, z: 0 })
-  const [cameraRotation, setCameraRotation] = useState({ yaw: 0, pitch: 0 })
+  // Most of the map wears its full textures: the models may load now
+  const mapSharp = useSyncExternalStore(onMapMostlySharp, mapMostlySharp)
   const [goingHome, setGoingHome] = useState(true)
   const [startCinema, setStartCinema] = useState(false)
   const [showCenterPanel, setShowCenterPanel] = useState(false)
+  // The first fly-in is over, or the visitor went elsewhere. The models are put on the map then: opening
+  // their files would make the flight stutter. Until then they are only downloaded.
+  const [arrived, setArrived] = useState(false)
   // Set by the Profile button, so the profile panel can be reopened without moving the camera
   const [profileOpen, setProfileOpen] = useState(false)
   // /projects is the same map seen from above, with the README and every repo drawn over it
@@ -1353,6 +1339,20 @@ function SummonersRift() {
     setShowCenterPanel(near)
   }, [])
   
+  useEffect(() => {
+    if (arrived || !isReady) return
+    if (subView || !goingHome) {
+      setArrived(true)
+      return
+    }
+    // Near home the profile is drawn first; the models and the layout editor follow it
+    const timer = window.setTimeout(() => setArrived(true), showCenterPanel ? 2200 : 8000)
+    return () => window.clearTimeout(timer)
+  }, [arrived, isReady, subView, goingHome, showCenterPanel])
+  useEffect(() => {
+    if (mapSharp && !arrived) void downloadModels()
+  }, [mapSharp]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Entering the Projects view clears the home panels; leaving it sends the camera back home
   const wasProjectsView = useRef(false)
   useEffect(() => {
@@ -1401,7 +1401,7 @@ function SummonersRift() {
       setShowProjects(false)
       return
     }
-    const timer = window.setTimeout(() => setShowProjects(true), 300)
+    const timer = window.setTimeout(() => setShowProjects(true), VIEW_PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [projectsView, isReady, projectsDataReady])
 
@@ -1412,7 +1412,7 @@ function SummonersRift() {
       setShowBlog(false)
       return
     }
-    const timer = window.setTimeout(() => setShowBlog(true), 300)
+    const timer = window.setTimeout(() => setShowBlog(true), VIEW_PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [blogView, isReady])
 
@@ -1609,7 +1609,7 @@ function SummonersRift() {
       setShowArxiv(false)
       return
     }
-    const timer = window.setTimeout(() => setShowArxiv(true), 300)
+    const timer = window.setTimeout(() => setShowArxiv(true), VIEW_PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [arxivView, isReady])
 
@@ -1625,8 +1625,8 @@ function SummonersRift() {
   
   // Initialize camera state on mount only
   useEffect(() => {
-    setCameraPos(initialCamera)
-    setCameraRotation({
+    setCameraReadout({
+      ...initialCamera,
       yaw: Math.random() * 360 - 180,
       pitch: -90 + Math.random() * 60
     })
@@ -1719,21 +1719,9 @@ function SummonersRift() {
 
       {/* Inline CSS for League of Legends style animations */}
       <style>{`
-        @keyframes fadeInCenter {
-          from { opacity: 0; transform: translate(-50%, -50%) scale(0.95); }
-          to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-        }
         @keyframes fadeInBottom {
           from { opacity: 0; transform: translateX(-50%) translateY(12px); }
           to { opacity: 1; transform: translateX(-50%) translateY(0); }
-        }
-        @keyframes hexGlow {
-          0%, 100% { box-shadow: 0 0 20px rgba(200, 170, 110, 0.3), 0 0 40px rgba(10, 200, 255, 0.2), inset 0 0 60px rgba(200, 170, 110, 0.1); }
-          50% { box-shadow: 0 0 30px rgba(200, 170, 110, 0.5), 0 0 60px rgba(10, 200, 255, 0.3), inset 0 0 80px rgba(200, 170, 110, 0.2); }
-        }
-        @keyframes borderPulse {
-          0%, 100% { border-color: rgba(200, 170, 110, 0.6); }
-          50% { border-color: rgba(200, 170, 110, 1); }
         }
         .summoners-rift-test * {
           cursor: url(/cursor.png), auto !important;
@@ -1741,7 +1729,7 @@ function SummonersRift() {
       `}</style>
       
       {/* Fixed Camera Info - Top Left (below nav bar) */}
-      {!subView && <PositionBox pos={cameraPos} rot={cameraRotation} />}
+      {!subView && <PositionBox />}
 
       {/* Back to Home button removed - nav bar replaces it */}
 
@@ -1768,13 +1756,25 @@ function SummonersRift() {
           far: 600 // the fog is fully opaque by 500
         }}
         shadows
-        gl={{ 
-          powerPreference: mobile ? "default" : "high-performance",  // Mobile: Battery savings
-          stencil: false,
-          depth: true,
-          logarithmicDepthBuffer: true // overlapping map surfaces z-fight without it
+        gl={(defaults) => {
+          try {
+            return new THREE.WebGLRenderer({
+              ...(defaults as THREE.WebGLRendererParameters),
+              powerPreference: mobile ? 'default' : 'high-performance', // Mobile: Battery savings
+              stencil: false,
+              depth: true,
+              logarithmicDepthBuffer: true, // overlapping map surfaces z-fight without it
+            })
+          } catch (error) {
+            setNoGraphics(error) // the browser has no 3D graphics: without this the loading screen would stay up
+            throw error
+          }
         }}
         dpr={ [1, 1.5]}
+        onCreated={({ gl }) => {
+          // Asking the graphics card whether each shader compiled makes the page wait for it to finish
+          gl.debug.checkShaderErrors = process.env.NODE_ENV === 'development'
+        }}
       >
         {/* Background */}
         <color attach="background" args={[SKY_COLOR]} />
@@ -1807,9 +1807,9 @@ function SummonersRift() {
         </Suspense>
 
         {/* Towers, nexuses and champions built from real CC0 models. They are mounted, and so start to
-            download, once the map and its full textures are in: about twenty megabytes of models loading
-            beside them would hold both up. Each one appears as it arrives. */}
-        {mapSharp && (
+            load, once the map is up, most of it wears its full textures and the camera has flown in: about
+            twenty megabytes of models loading from the start would hold the map up. Each one appears as it arrives. */}
+        {mapSharp && arrived && (
           <Suspense fallback={null}>
             {/* The floating tags over the models are off in the arXiv view, and back as they were elsewhere */}
             <RiftModels hideTags={arxivView} />
@@ -1837,9 +1837,8 @@ function SummonersRift() {
 
         {/* WASD Camera Controller */}
         <CameraController
-          onPositionChange={setCameraPos}
-          onRotationChange={setCameraRotation}
           controlsRef={controlsRef}
+          mapReady={isReady}
           goingHome={goingHome}
           projectsMode={subView}
           freeView={blogView ? 'blog' : arxivView ? 'arxiv' : null}
@@ -1917,8 +1916,9 @@ function SummonersRift() {
       {/* Layout editor pill and panel (local only, open by default) */}
       {!subView && <LayoutEditorUI />}
 
-      {/* Quick button to bring the profile back after it has been closed */}
-      {secret && drawn && isReady && !subView && !((goingHome && showCenterPanel) || profileOpen) && (
+      {/* Quick button to bring the profile back after it has been closed. Not while the camera is on its way
+          home: the profile itself comes when it is there */}
+      {secret && drawn && isReady && !subView && !goingHome && !profileOpen && (
         <DragButton
           id="profile-button"
           onClick={() => setProfileOpen(true)}
@@ -1966,7 +1966,7 @@ function SummonersRift() {
           <PanelChrome id="profile" label="Profile" resizable noButton minWidth={280} minHeight={180} />
           {/* Close Button - Top Right */}
           <button
-            onClick={handleStartExploring}
+            onClick={(e) => leavePanel(e.currentTarget.closest<HTMLElement>('.hud-box'), handleStartExploring)}
             aria-label="Close panel"
             style={{
               position: 'absolute',

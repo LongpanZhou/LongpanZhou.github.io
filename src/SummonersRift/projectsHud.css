@@ -420,6 +420,10 @@ html.rift-dragging * {
   letter-spacing: 0.4px;
 }
 
+.rift-doc__empty-sub a {
+  color: #0ac8ff;
+}
+
 /* ---- arXiv view: the controls under the two papers (the papers are in the 3D scene) ---- */
 .rift-doc--arxiv-bar {
   /* A fixed size: the controls stand in the 3D scene, and the panel's world size follows from it */
