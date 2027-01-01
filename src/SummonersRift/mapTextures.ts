@@ -11,6 +11,7 @@ const AT_ONCE = 10 // downloads running side by side
 // The models start to load when this much of the map is sharp. The largest surfaces come first, so it is
 // reached after about 40 of the 112 pictures, or 7 of the 15 MB; the small props sharpen beside the models.
 const ENOUGH = 2 / 3
+const STRIPS = 8 // how many pieces a full picture is sent to the graphics card in, one per frame
 
 // What the loader hands back for the map: only the parts used here
 interface LoadedMap {
@@ -33,7 +34,10 @@ export function onMapMostlySharp(listener: () => void) {
   }
 }
 
-type Picture = Partial<ImageBitmap> | null
+type Picture = { width: number; height: number; close?: () => void }
+// A place where a material wears a texture (its `map`, for example)
+type Slot = { material: Record<string, unknown>; key: string }
+type Group = { slots: Map<THREE.Texture, Slot[]>; size: number }
 
 /**
  * Loads the map's full textures and puts them in place of the small ones. Returns what to call when the
@@ -62,25 +66,28 @@ export function sharpenMap(map: LoadedMap, gl: THREE.WebGLRenderer) {
 
 function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
   let live = true
-  const small = new Map<THREE.Texture, unknown>() // the small picture of each texture that wears its full one
+  const swapped: { slot: Slot; small: THREE.Texture; full: THREE.Texture }[] = [] // what wears its full picture
 
   // Which picture each texture shows, and how much of the map wears it (in triangle corners)
-  const groups = new Map<number, { textures: Set<THREE.Texture>; size: number }>()
+  const groups = new Map<number, Group>()
   const defs = map.parser.json.textures ?? []
   map.scene.traverse((child) => {
     const mesh = child as THREE.Mesh
     if (!mesh.isMesh) return
     const size = mesh.geometry.index?.count ?? mesh.geometry.attributes.position?.count ?? 0
     for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      for (const value of Object.values(material as unknown as Record<string, unknown>)) {
-        const texture = value as THREE.Texture | null
+      const wears = material as unknown as Record<string, unknown>
+      for (const key of Object.keys(wears)) {
+        const texture = wears[key] as THREE.Texture | null
         if (!texture?.isTexture) continue
         const def = defs[map.parser.associations.get(texture)?.textures ?? -1]
         const image = def?.extensions?.EXT_texture_webp?.source ?? def?.source
         if (image === undefined) continue
-        const group = groups.get(image) ?? { textures: new Set(), size: 0 }
-        if (!group.textures.has(texture)) group.size += size
-        group.textures.add(texture)
+        const group: Group = groups.get(image) ?? { slots: new Map(), size: 0 }
+        const slots = group.slots.get(texture) ?? []
+        if (slots.length === 0) group.size += size
+        if (!slots.some((slot) => slot.material === wears && slot.key === key)) slots.push({ material: wears, key })
+        group.slots.set(texture, slots)
         groups.set(image, group)
       }
     }
@@ -88,7 +95,8 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
 
   // The largest surfaces first: the ground, then the cliffs and walls, down to the small props
   const waiting = [...groups].sort((a, b) => b[1].size - a[1].size)
-  const arrived: { textures: Set<THREE.Texture>; image: unknown; size: number }[] = []
+  const arrived: { group: Group; image: Picture }[] = []
+  let sending: { group: Group; image: Picture; source: THREE.Texture; full: Map<THREE.Texture, THREE.Texture>; strip: number } | null = null
   const total = waiting.reduce((sum, [, group]) => sum + group.size, 0)
   let settled = 0
   let frame = 0
@@ -100,24 +108,52 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
     listeners.forEach((listener) => listener())
   }
 
-  // At most one texture per frame: sending a 2048 x 2048 picture to the graphics card takes a few
-  // milliseconds, and the camera is flying in meanwhile
+  // Sending a whole 2048 x 2048 picture to the graphics card keeps it busy for 30 ms and more, and the
+  // camera is flying in and the interface is being drawn meanwhile. So a picture goes in strips, one per
+  // frame, into a texture of its own, which takes the small one's place when it is complete.
   const place = () => {
     frame = 0
-    if (arrived.length > 0) {
-      const { textures, image, size } = arrived.shift()!
-      for (const texture of textures) {
-        small.set(texture, texture.image)
-        texture.dispose() // its storage on the card has the small picture's size: it is made again
-        texture.image = image
-        texture.needsUpdate = true
-        // Sent to the card now, on a frame of its own, and not on whichever later frame first looks at it
-        gl.initTexture(texture)
+    if (!sending) {
+      const first = arrived.shift()
+      if (!first) return
+      const { group, image } = first
+      const full = new Map<THREE.Texture, THREE.Texture>()
+      for (const texture of group.slots.keys()) {
+        const copy = texture.clone()
+        copy.source = new THREE.Source(image)
+        copy.source.dataReady = false // only the room for it is made, at once and empty
+        copy.needsUpdate = true
+        gl.initTexture(copy)
+        copy.source.dataReady = true
+        full.set(texture, copy)
       }
-      ;(image as Picture)?.close?.()
-      settle(size)
+      const source = new THREE.Texture()
+      source.image = image
+      sending = { group, image, source, full, strip: 0 }
     }
-    if (arrived.length > 0) frame = requestAnimationFrame(place)
+    const { group, image, source, full, strip } = sending
+    const from = Math.round((image.height * strip) / STRIPS)
+    const to = Math.round((image.height * (strip + 1)) / STRIPS)
+    const last = strip === STRIPS - 1
+    const region = new THREE.Box2(new THREE.Vector2(0, from), new THREE.Vector2(image.width, to))
+    for (const [texture, copy] of full) {
+      // The smaller sizes for the distance are made from the whole picture, after its last strip
+      copy.generateMipmaps = last && texture.generateMipmaps
+      gl.copyTextureToTexture(source, copy, region, new THREE.Vector2(0, from))
+      if (!last) continue
+      for (const slot of group.slots.get(texture) ?? []) {
+        slot.material[slot.key] = copy
+        swapped.push({ slot, small: texture, full: copy })
+      }
+    }
+    if (last) {
+      sending = null
+      image.close?.()
+      settle(group.size)
+    } else {
+      sending.strip++
+    }
+    if (sending || arrived.length > 0) frame = requestAnimationFrame(place)
   }
 
   const next = () => {
@@ -128,12 +164,12 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
       .loadAsync(`${TEX_DIR}${image}.webp`)
       .then((loaded) => {
         // The loader gives a bitmap, or in browsers without them a texture that holds an <img>
-        const picture = (loaded as THREE.Texture).isTexture ? (loaded as THREE.Texture).image : loaded
+        const picture = ((loaded as THREE.Texture).isTexture ? (loaded as THREE.Texture).image : loaded) as Picture
         if (!live) {
-          ;(picture as Picture)?.close?.()
+          picture.close?.()
           return
         }
-        arrived.push({ textures: group.textures, image: picture, size: group.size })
+        arrived.push({ group, image: picture })
         if (!frame) frame = requestAnimationFrame(place)
       })
       .catch(() => {
@@ -148,11 +184,13 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
     if (!live) return
     live = false
     cancelAnimationFrame(frame)
-    arrived.forEach(({ image }) => (image as Picture)?.close?.())
-    small.forEach((image, texture) => {
-      texture.dispose()
-      texture.image = image
-      texture.needsUpdate = true
-    })
+    arrived.forEach(({ image }) => image.close?.())
+    sending?.image.close?.()
+    sending?.full.forEach((copy) => copy.dispose())
+    sending = null
+    for (const { slot, small, full } of swapped) {
+      slot.material[slot.key] = small
+      full.dispose()
+    }
   }
 }

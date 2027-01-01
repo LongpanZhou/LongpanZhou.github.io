@@ -5,7 +5,7 @@
 // sheets read it in ArxivPapers), waits for the fade, then runs `go`, and takes the class off again a
 // moment later: what the new view brings draws itself in, and anything that stays comes back.
 
-const FADE_MS = 240
+const FADE_MS = 200
 
 let leaving = false
 

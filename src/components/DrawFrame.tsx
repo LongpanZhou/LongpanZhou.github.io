@@ -429,17 +429,18 @@ function DrawFrame({ children, ready = true }: DrawFrameProps) {
 // Four agents, each entering from a different screen edge. They share one loop, so
 // the extra cursors cost almost nothing, and they draw different boxes at the same time.
 const HUD_AGENTS = ['agent.grid', 'agent.dom', 'agent.render', 'agent.theme']
-const HUD_SETTLE_MS = 150 // layout is sampled at this interval
+const HUD_SETTLE_MS = 70 // layout is sampled at this interval
 const HUD_SETTLE_MAX_MS = 4000
-const HUD_FIRST = 0.2 // seconds before the first agent moves
+const HUD_FIRST = 0.08 // seconds before the first agent moves
 const HUD_LANE_GAP = 0.08 // stagger between agents, small so they visibly work together
-const HUD_FLY_FIRST = 0.45 // from the viewport edge to the first target
-const HUD_FLY = 0.3 // between targets
-const HUD_DRAW = 0.7 // time to draw one box
-const HUD_TYPE_CHAR = 0.045 // seconds per typed character
-const HUD_TYPE_MIN = 0.3
-const HUD_TYPE_MAX = 1.2
-const HUD_TYPE_GAP = 0.12 // pause between the typed pieces of one box
+const HUD_FLY_FIRST = 0.4 // from the viewport edge to the first target
+const HUD_FLY = 0.26 // between targets
+const HUD_DRAW = 0.5 // time to draw one box
+const HUD_DRAW_INNER = 0.36 // and one inside a panel
+const HUD_TYPE_CHAR = 0.028 // seconds per typed character
+const HUD_TYPE_MIN = 0.25
+const HUD_TYPE_MAX = 0.7
+const HUD_TYPE_NEXT = 0.55 // the next text of a box starts when this much of the one before it is typed
 
 interface HudBox {
   target: HTMLElement
@@ -482,7 +483,7 @@ interface HudStep {
 }
 
 const easeOutCubic = (p: number) => 1 - (1 - p) ** 3
-const easeInOutQuad = (p: number) => (p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2)
+const easeInOutCubic = (p: number) => (p < 0.5 ? 4 * p ** 3 : 1 - (-2 * p + 2) ** 3 / 2)
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
 function makeHudCursor(name: string): HTMLDivElement {
@@ -750,6 +751,8 @@ class HudDrawer {
       if (this.seen.has(name) && !target.hasAttribute('data-hud-always')) this.instant.add(target)
       this.seen.add(name)
       this.prepare(target)
+      // Not drawn, so it fades in instead of being there all at once
+      if (this.instant.has(target) && !this.reduced) target.animate([{ opacity: 0 }, {}], { duration: 260, easing: 'ease-out' })
       this.settle(target, () => this.finish(target))
     }
   }
@@ -861,11 +864,14 @@ class HudDrawer {
       from = edges[pick % edges.length]
     }
     const fly = lane.anchor ? HUD_FLY : HUD_FLY_FIRST
-    let flyAt = Math.max(lane.free, this.clock + HUD_FIRST + pick * HUD_LANE_GAP)
-    // An inner box waits until the panel around it has locked and appeared
-    if (parentBox) flyAt = Math.max(flyAt, parentBox.lockAt + 0.15 - fly)
+    // data-hud-order: seconds this panel waits, so the one the view is about is drawn first
+    const order = Number(box.target.getAttribute('data-hud-order')) || 0
+    let flyAt = Math.max(lane.free, this.clock + HUD_FIRST + order + pick * HUD_LANE_GAP)
+    // An inner box waits until the panel around it has locked
+    if (parentBox) flyAt = Math.max(flyAt, parentBox.lockAt)
+    const draw = parentBox ? HUD_DRAW_INNER : HUD_DRAW
     const drawAt = flyAt + fly
-    box.lockAt = drawAt + HUD_DRAW
+    box.lockAt = drawAt + draw
 
     // 1. The agent flies to the box's top-left corner.
     this.steps.push({
@@ -883,7 +889,8 @@ class HudDrawer {
           this.hideLane(lane)
           return
         }
-        const e = easeOutCubic(p)
+        // From outside the screen it arrives at speed; between boxes it also sets off gently
+        const e = fly === HUD_FLY ? easeInOutCubic(p) : easeOutCubic(p)
         this.showLane(lane)
         this.setTag(lane, `${lane.name} → ${box.label.textContent}`)
         this.moveLane(lane, lerp(from.x, box.x, e), lerp(from.y, box.y, e))
@@ -892,7 +899,7 @@ class HudDrawer {
     // 2. The box grows from its top-left corner while the agent rides its bottom-right corner.
     this.steps.push({
       start: drawAt,
-      dur: HUD_DRAW,
+      dur: draw,
       done: false,
       run: (p) => {
         if (!box.target.isConnected) {
@@ -904,11 +911,14 @@ class HudDrawer {
           this.hideLane(lane)
           return
         }
-        const e = easeInOutQuad(p)
+        const e = easeInOutCubic(p)
         if (!box.started) {
           box.started = true
           box.node.classList.add('is-on')
+          this.reveal(box)
         }
+        // The panel opens up with the box, instead of appearing once the box is there
+        box.target.style.clipPath = p < 1 ? `inset(0 ${(1 - e) * 100}% ${(1 - e) * 100}% 0)` : ''
         this.paint(box, e)
         this.setTag(lane, `${lane.name} · ${Math.round(box.w * e)}×${Math.round(box.h * e)}`)
         this.moveLane(lane, box.x + box.w * e, box.y + box.h * e)
@@ -920,7 +930,7 @@ class HudDrawer {
       },
     })
     // 4. The label, then the text inside the box, types out after the lock.
-    let typeAt = drawAt + HUD_DRAW
+    let typeAt = drawAt + draw
     // Texts marked data-hud-type-together (the repo cards) are typed in parallel: each group
     // (one card) gets its own agent cursor, and all the groups start a moment apart, so many
     // agents are typing at once.
@@ -930,16 +940,16 @@ class HudDrawer {
         const key = el.closest('[data-hud-group]') ?? el
         groups.set(key, [...(groups.get(key) ?? []), el])
       } else {
-        typeAt += this.typeElement(el, typeAt) + HUD_TYPE_GAP
+        typeAt += this.typeElement(el, typeAt) * HUD_TYPE_NEXT
       }
     }
     let g = 0
     for (const els of groups.values()) {
-      this.typeGroup(els, drawAt + HUD_DRAW + g * 0.1, g)
+      this.typeGroup(els, drawAt + draw + g * 0.05, g)
       g++
     }
     lane.anchor = box
-    lane.free = drawAt + HUD_DRAW
+    lane.free = drawAt + draw
     this.kick()
   }
 
@@ -972,15 +982,20 @@ class HudDrawer {
     for (const el of els) {
       this.claimed.delete(el)
       el.classList.remove('hud-pending', 'hud-typing', 'hud-fade', 'hud-hold')
+      el.style.clipPath = ''
     }
+  }
+
+  // Lets go of the panel, which was held hidden. That restarts its own animations, so it fades in from here.
+  private reveal(box: HudBox) {
+    box.target.classList.remove('hud-hold')
+    box.target.classList.add('hud-revealed')
   }
 
   private lock(box: HudBox) {
     box.node.classList.add('is-locked')
-    // The panel itself stays hidden until its box is drawn around it
-    // Removing the hold restarts the panel's own animations, so it fades in from here
-    box.target.classList.remove('hud-hold')
-    box.target.classList.add('hud-revealed')
+    box.target.style.clipPath = ''
+    this.reveal(box)
     box.fades.forEach((el, i) => {
       el.style.animationDelay = `${(i * 0.035).toFixed(3)}s`
       el.classList.remove('hud-pending')
@@ -1000,7 +1015,7 @@ class HudDrawer {
     // Many agents type at once (the repo cards), so each text is quick: a card is done in about a
     // second instead of two or three
     const dur = el.hasAttribute('data-hud-type-together')
-      ? clamp(total * 0.014, 0.25, 0.8)
+      ? clamp(total * 0.009, 0.2, 0.55)
       : clamp(total * HUD_TYPE_CHAR, HUD_TYPE_MIN, HUD_TYPE_MAX)
     const written = [...full]
     this.restores.push(() =>
@@ -1241,6 +1256,13 @@ class HudDrawer {
     this.paint(box, box.progress)
   }
 
+  // A panel is fading out (utils/panelMotion.ts): the boxes drawn around it and inside it go with it
+  leave(panel: HTMLElement, ms: number) {
+    for (const [target, box] of this.boxes) {
+      if (box && panel.contains(target)) box.node.animate([{}, { opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'forwards' })
+    }
+  }
+
   private prune() {
     for (const [target, box] of this.boxes) {
       if (target.isConnected) continue
@@ -1280,11 +1302,17 @@ export function HudDraw({ ready, onDone }: { ready: boolean; onDone?: () => void
       if (selector) drawer.redraw(selector)
     }
     window.addEventListener('hud-redraw', onRedraw)
+    const onLeave = (e: Event) => {
+      const { panel, ms } = (e as CustomEvent<{ panel: HTMLElement; ms: number }>).detail
+      drawer.leave(panel, ms)
+    }
+    window.addEventListener('hud-leave', onLeave)
     const onForget = (e: Event) => drawer.forgetSeen((e as CustomEvent<{ names?: string[] }>).detail?.names ?? [])
     window.addEventListener('hud-forget', onForget)
     return () => {
       window.removeEventListener('hud-forget', onForget)
       window.removeEventListener('hud-redraw', onRedraw)
+      window.removeEventListener('hud-leave', onLeave)
       window.removeEventListener('hud-rescan', onRescan)
       window.removeEventListener('hud-relayout', onRelayout)
       drawer.dispose()

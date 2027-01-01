@@ -3,6 +3,7 @@ import { useLocation } from '../router'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Grid, useGLTF, useProgress } from '@react-three/drei'
 import * as THREE from 'three'
+import { leavePanel } from '../utils/panelMotion'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import './SummonersRift.css'
 import Email from '../profile/icons/gmail.svg'
@@ -258,7 +259,7 @@ function MusicPlayer({
           }
         : undefined
     }
-    {...(music3d ? {} : { 'data-hud-draw': 'Music player', 'data-hud-always': true })}>
+    {...(music3d ? {} : { 'data-hud-draw': 'Music player', 'data-hud-always': true, 'data-hud-order': 0.35 })}>
       {/* Each view keeps its own position, size and collapsed state for the player. The chrome is rebuilt
           when the view changes (the key), while the player and its audio keep playing. Both start in
           the bottom-left corner: the ids are new, so no position saved for the old corner applies. */}
@@ -505,6 +506,9 @@ const ARXIV_SPOTS = {
   music: { x: ARXIV_PANELS[1].x, y: ARXIV_PANELS[1].y, d: 11.5, yaw: ARXIV_PANELS[1].yawOffset ?? 0 },
 }
 
+// How long after a view is opened its panel comes: just enough for the camera to be under way
+const VIEW_PANEL_MS = 120
+
 function CameraController({ controlsRef, mapReady, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
   controlsRef: React.MutableRefObject<any>,
   mapReady: boolean, // the first fly-in waits for the map, looking down on where it will be
@@ -745,7 +749,8 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
     const dx = camera.position.x - homePosition.x
     const dy = camera.position.y - homePosition.y
     const dz = camera.position.z - homePosition.z
-    const near = (dx * dx + dy * dy + dz * dz) < 16
+    // Early enough that the profile is being drawn while the camera slows down, not after it has stopped
+    const near = (dx * dx + dy * dy + dz * dz) < 100
     if (near !== wasNearHome.current) {
       wasNearHome.current = near
       onNearHome(near)
@@ -960,7 +965,8 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
 
       throttledUpdate(now)
       checkNearHome()
-      if (fastReturn.current && camera.position.distanceToSquared(homePosition) < 16) fastReturn.current = false
+      // Kept until it is really there: changing the pace on the way is felt as a jolt
+      if (fastReturn.current && camera.position.distanceToSquared(homePosition) < 0.01) fastReturn.current = false
       return
     }
 
@@ -1331,7 +1337,6 @@ function SummonersRift() {
   // onNearHome callback for CameraController to check distance
   const handleNearHome = useCallback((near: boolean) => {
     setShowCenterPanel(near)
-    if (near) setArrived(true)
   }, [])
   
   useEffect(() => {
@@ -1340,9 +1345,10 @@ function SummonersRift() {
       setArrived(true)
       return
     }
-    const timer = window.setTimeout(() => setArrived(true), 8000)
+    // Near home the profile is drawn first; the models and the layout editor follow it
+    const timer = window.setTimeout(() => setArrived(true), showCenterPanel ? 2200 : 8000)
     return () => window.clearTimeout(timer)
-  }, [arrived, isReady, subView, goingHome])
+  }, [arrived, isReady, subView, goingHome, showCenterPanel])
   useEffect(() => {
     if (mapSharp && !arrived) void downloadModels()
   }, [mapSharp]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1395,7 +1401,7 @@ function SummonersRift() {
       setShowProjects(false)
       return
     }
-    const timer = window.setTimeout(() => setShowProjects(true), 300)
+    const timer = window.setTimeout(() => setShowProjects(true), VIEW_PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [projectsView, isReady, projectsDataReady])
 
@@ -1406,7 +1412,7 @@ function SummonersRift() {
       setShowBlog(false)
       return
     }
-    const timer = window.setTimeout(() => setShowBlog(true), 300)
+    const timer = window.setTimeout(() => setShowBlog(true), VIEW_PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [blogView, isReady])
 
@@ -1603,7 +1609,7 @@ function SummonersRift() {
       setShowArxiv(false)
       return
     }
-    const timer = window.setTimeout(() => setShowArxiv(true), 300)
+    const timer = window.setTimeout(() => setShowArxiv(true), VIEW_PANEL_MS)
     return () => window.clearTimeout(timer)
   }, [arxivView, isReady])
 
@@ -1910,8 +1916,9 @@ function SummonersRift() {
       {/* Layout editor pill and panel (local only, open by default) */}
       {!subView && <LayoutEditorUI />}
 
-      {/* Quick button to bring the profile back after it has been closed */}
-      {secret && drawn && isReady && !subView && !((goingHome && showCenterPanel) || profileOpen) && (
+      {/* Quick button to bring the profile back after it has been closed. Not while the camera is on its way
+          home: the profile itself comes when it is there */}
+      {secret && drawn && isReady && !subView && !goingHome && !profileOpen && (
         <DragButton
           id="profile-button"
           onClick={() => setProfileOpen(true)}
@@ -1959,7 +1966,7 @@ function SummonersRift() {
           <PanelChrome id="profile" label="Profile" resizable noButton minWidth={280} minHeight={180} />
           {/* Close Button - Top Right */}
           <button
-            onClick={handleStartExploring}
+            onClick={(e) => leavePanel(e.currentTarget.closest<HTMLElement>('.hud-box'), handleStartExploring)}
             aria-label="Close panel"
             style={{
               position: 'absolute',

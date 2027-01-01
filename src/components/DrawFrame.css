@@ -352,10 +352,11 @@ html.hud-booting [data-hud-draw].hud-revealed {
   left: 0;
   right: 0;
   top: 0;
-  height: 2px;
+  bottom: 0;
   opacity: 0;
-  background: linear-gradient(90deg, transparent, #0ac8ff, transparent);
-  box-shadow: 0 0 8px rgba(10, 200, 255, 0.8);
+  /* The line is the top edge of a see-through sheet as tall as the box, so it can travel down with a
+     transform. Moving it with `top` made the browser lay out the page on every frame. */
+  background: linear-gradient(90deg, transparent, #0ac8ff, transparent) 0 0 / 100% 2px no-repeat;
 }
 
 .hud-draw__box.is-on .hud-draw__fill::before {
@@ -363,15 +364,14 @@ html.hud-booting [data-hud-draw].hud-revealed {
 }
 
 .hud-draw__box.is-locked .hud-draw__fill::before {
-  background: linear-gradient(90deg, transparent, #c8aa6e, transparent);
-  box-shadow: 0 0 8px rgba(200, 170, 110, 0.8);
+  background-image: linear-gradient(90deg, transparent, #c8aa6e, transparent);
   animation: hud-scan 0.7s ease-out;
 }
 
 @keyframes hud-scan {
-  0% { top: 0; opacity: 0; }
+  0% { transform: none; opacity: 0; }
   15%, 85% { opacity: 0.9; }
-  100% { top: calc(100% - 2px); opacity: 0; }
+  100% { transform: translateY(100%); opacity: 0; }
 }
 
 /* Corners pop outward as the box locks */
@@ -426,20 +426,20 @@ html.hud-booting [data-hud-draw].hud-revealed {
   opacity: 0.75;
 }
 
-/* A panel that was held hidden stays invisible, with its own animations paused, until
-   its box locks. Removing the hold restarts those animations, so it fades in cleanly. */
+/* A panel that was held hidden stays invisible, with its own animations paused, until its
+   box is drawn. Removing the hold restarts those animations, so it fades in cleanly. */
 [data-hud-draw].hud-hold {
   opacity: 0 !important;
   animation: none !important;
 }
 
-/* Panels brighten as they appear, then settle */
+/* Opacity only: brightening the whole panel too meant painting all of it again on every frame */
 [data-hud-draw].hud-revealed {
-  animation: hud-panel-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: hud-panel-in 0.35s ease-out backwards;
 }
 
 @keyframes hud-panel-in {
-  from { opacity: 0; filter: brightness(2.4); }
+  from { opacity: 0; }
 }
 
 /* Inner boxes are drawn and locked like the others, then fade away so only the big
@@ -452,6 +452,20 @@ html.hud-booting [data-hud-draw].hud-revealed {
   to { opacity: 0; }
 }
 
+
+/* The outline that travels when a panel is folded or opened (utils/panelMotion.ts) */
+.panel-morph {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 4900;
+  box-sizing: border-box;
+  border: 1px solid #c8aa6e;
+  border-radius: 8px;
+  background: rgba(1, 10, 19, 0.35);
+  pointer-events: none;
+  contain: strict;
+}
 
 /* No text selection while a panel is being dragged */
 html.hud-dragging,
@@ -592,5 +606,5 @@ html.view-leaving .arxiv-label,
 html.view-leaving .css3d-grip,
 html.view-leaving .arxiv-pagectl {
   opacity: 0 !important;
-  transition: opacity 0.24s ease !important;
+  transition: opacity 0.2s ease-out !important;
 }

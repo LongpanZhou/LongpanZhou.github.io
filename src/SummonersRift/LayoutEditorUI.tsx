@@ -323,6 +323,7 @@ export default function LayoutEditorUI() {
     <div
       ref={panel}
       data-hud-draw="Layout editor"
+      data-hud-order={0.35}
       className="layout-editor hud-box"
       style={{
         position: 'fixed',
