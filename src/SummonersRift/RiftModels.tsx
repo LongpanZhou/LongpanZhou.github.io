@@ -8,13 +8,14 @@ import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { BLUE, GOLD, GROUND_Y, LANES, NEXUS_AT, NEXUS_TURRET_SPOTS, RED, TOWER_SPOTS, place } from './riftLayout'
 import type { Fraction, Team } from './riftLayout'
 import { describeLocalModel, downloadModel, fetchLocalModels, isBundled } from './localModels'
-import { clipControls, hasStates, isEpicModel, isRevealed, joinGroup, kindsOf, leaveGroup, movedParts, onClipsChange, onRevealed, planClips, registerClips, sameClip, showOfKind, showParts, timeScaleFor, unregisterClips } from './monsterClips'
+import { clipControls, fadeInStanding, hasStates, isEpicModel, isRevealed, joinGroup, kindsOf, leaveGroup, movedParts, onClipsChange, onRevealed, planClips, registerClips, sameClip, showOfKind, showParts, timeScaleFor, unregisterClips } from './monsterClips'
 import type { ClipControl, GroupMember } from './monsterClips'
 import { DEFAULT_ADDED, DEFAULT_DELETED, DEFAULT_LOCKED, DEFAULT_NAMES, DEFAULT_OVERRIDES, DEFAULT_PATHS, DEFAULT_TYPE_SCALES, LAYOUT_VERSION } from './riftLayoutDefault'
 import { BAKED_POSES } from './riftPoses'
 import { EDITOR_ENABLED, editState, editorStore, loadAdded, loadOpenToolbars, loadDeleted, loadLocked, loadNames, dropStaleLayout, loadOverrides, loadPaths, loadTypeScales, saveAdded, saveOpenToolbars, saveDeleted, saveLocked, saveNames, saveOverrides, savePaths, saveTypeScales } from './riftEdit'
 import type { AddedEntry, InventoryTile, PathPoints, Pose } from './riftEdit'
 import ModelBoundary from './ModelBoundary'
+import { expectStructures, isStructure, onBuildTurn, prepareBuild } from './buildWave'
 import { expectModels, modelPlaced } from './loading'
 import { useModelSleep, useSleepyAnimations, viewRadius } from './modelSleep'
 import './RiftLock.css'
@@ -608,7 +609,8 @@ function MonsterModel({
   const gltf = useGLTF(url)
   const root = useRef<THREE.Group>(null)
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height), [url, gltf, height])
-  const { awake, step } = useModelSleep(root, height) // out of view, it neither animates nor updates its bones
+  const structure = isStructure(url)
+  const { awake, step, waited } = useModelSleep(root, height, structure) // out of view, it neither animates nor updates its bones
   useShadersFirst(root, scene, entityId)
   const { actions, mixer } = useSleepyAnimations(gltf.animations, root, awake, step)
   const plan = useMemo(() => planClips(gltf.animations.map((a) => a.name), clip), [gltf.animations, clip])
@@ -620,6 +622,11 @@ function MonsterModel({
   const atRef = useRef(at)
   atRef.current = at
   const refreshBase = useRef<() => void>(() => {})
+  const fading = useRef<(ReturnType<typeof fadeInStanding> & { then: () => void }) | null>(null)
+  useFrame((_, dt) => {
+    const fade = fading.current
+    if (fade && !fade.step(Math.min(dt, 0.1))) fade.then() // which ends it
+  })
 
   // What a model does: it spawns once when the site has loaded, then stands (or runs, on a route). Now and
   // then the group it stands with (a camp, the turrets round a nexus) plays a move together, each member its
@@ -645,16 +652,25 @@ function MonsterModel({
       action.clampWhenFinished = once
       // The quick clips are slowed down so they can be seen, and the very long ones sped up
       action.timeScale = once ? timeScaleFor(action.getClip().duration) : 1
-      action.fadeIn(0.2).play()
-      if (current && current !== action) current.fadeOut(0.25)
+      // From one clip into the next, except for the first one, which has nothing to come from but the model's
+      // rest pose, and for buildings, whose clips move different meshes: a blend would show their broken
+      // pieces whole for a moment
+      if (current && !stateful) {
+        action.fadeIn(0.2)
+        if (current !== action) current.fadeOut(0.25)
+      } else if (current && current !== action) current.stop()
+      action.play()
       current = action
     }
     // The meshes that show: the standing ones, or the ones a clip moves (a tower's Respawn moves its broken
     // pieces, a nexus's Death its destroyed mesh)
+    let inPieces = false // the broken meshes show
     const showFor = (action: THREE.AnimationAction | null) => {
       if (!stateful) return
+      fading.current?.end()
+      fading.current = null
       const clipOf = action?.getClip()
-      showParts(scene, clipOf ? movedParts(gltf.scene, clipOf, `${url}|${clipOf.name}`) : null)
+      inPieces = showParts(scene, clipOf ? movedParts(gltf.scene, clipOf, `${url}|${clipOf.name}`) : null)
     }
     const toBase = () => {
       busy = false
@@ -671,7 +687,11 @@ function MonsterModel({
       return true
     }
     const onFinished = (e: { action: THREE.AnimationAction }) => {
-      if (e.action === current && busy && !control.dead) toBase()
+      if (e.action !== current || !busy || control.dead) return
+      if (inPieces) {
+        const fade = fadeInStanding(scene)
+        fading.current = { ...fade, then: toBase }
+      } else toBase()
     }
     const control: ClipControl = {
       names: gltf.animations.map((a) => a.name),
@@ -716,12 +736,19 @@ function MonsterModel({
     if (!spawned) toBase()
     let stopWaiting = () => {}
     const spawning = plan.spawn ? actions[plan.spawn] : null
-    if (spawned && spawning && !isRevealed()) {
+    if (spawned && spawning) {
       spawning.paused = true
-      stopWaiting = onRevealed(() => {
+      const build = () => {
+        waited.current = 0 // the time it stood waiting is not part of the clip
         spawning.paused = false
-      })
+      }
+      // The towers and nexuses are built in turn, from both bases towards the middle
+      if (structure && entityId) {
+        prepareBuild(spawning)
+        stopWaiting = onBuildTurn(entityId, build)
+      } else stopWaiting = onRevealed(build)
     }
+    mixer.update(0) // in its first pose before it is first drawn
     if (entityId) registerClips(entityId, control)
 
     // The group moves
@@ -750,6 +777,8 @@ function MonsterModel({
     return () => {
       timers.forEach((id) => window.clearTimeout(id))
       stopWaiting()
+      fading.current?.end()
+      fading.current = null
       mixer.removeEventListener('finished', onFinished as never)
       if (entityId) {
         unregisterClips(entityId, control)
@@ -757,7 +786,7 @@ function MonsterModel({
       }
       current?.fadeOut(0.25)
     }
-  }, [actions, mixer, plan, epic, entityId, gltf.animations, scene, stateful, pop, url, gltf.scene])
+  }, [actions, mixer, plan, epic, entityId, gltf.animations, scene, stateful, pop, url, gltf.scene, structure, waited])
 
   // A route starts or ends: stand or run
   useEffect(() => {
@@ -1542,10 +1571,25 @@ export default function RiftModels({ hideTags = false, hideBoxes = false }: { hi
     return [...ITEMS.filter((i) => !gone.has(i.id)), ...custom]
   }, [added, deleted, localTiles])
 
+  const poseOf = useCallback((item: Item): Pose => overrides[item.id] ?? item.pose, [overrides])
+
+  // The towers and nexuses come first: they are all needed before the first of them is built
+  const inOrder = useMemo(() => {
+    const first = (item: Item) => !!item.url && isStructure(item.url)
+    return [...items.filter(first), ...items.filter((item) => !first(item))]
+  }, [items])
   const shown = useGradually(items.length)
+  useEffect(
+    () =>
+      expectStructures(
+        items
+          .filter((item) => item.kind === 'model' && item.url && isStructure(item.url))
+          .map((item) => ({ id: item.id, x: poseOf(item).x, z: poseOf(item).z })),
+      ),
+    [items, poseOf],
+  )
   useEffect(() => expectModels(items.map((item) => ({ id: item.id, url: modelUrl(item) }))), [items])
 
-  const poseOf = useCallback((item: Item): Pose => overrides[item.id] ?? item.pose, [overrides])
   const selectedItem = useMemo(() => items.find((i) => i.id === selected) ?? null, [items, selected])
 
   // Ground point under the pointer: the ray from the camera meets the plane y = GROUND_Y.
@@ -1980,7 +2024,7 @@ export default function RiftModels({ hideTags = false, hideBoxes = false }: { hi
     <LockContext.Provider value={setLock}>
       <EditContext.Provider value={editValue}>
         <group>
-          {items.slice(0, shown).map((item) => (
+          {inOrder.slice(0, shown).map((item) => (
             <Placed key={item.id} item={item} pose={poseOf(item)} />
           ))}
           {EDITOR_ENABLED && <DropMarker />}

@@ -15,7 +15,7 @@ import RiftModels from './RiftModels'
 import { sharpenMap } from './mapTextures'
 import { judgeConnection, useConnection } from './connection'
 import SlowNotice from './SlowNotice'
-import { everythingLoaded, loadedFraction, loadingScreenDone, mapArriving, modelArriving, onEverythingLoaded, watchForStall } from './loading'
+import { loadedFraction, loadingScreenDone, mapArriving, modelArriving, modelsStanding, onLoading, watchForStall } from './loading'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
 import PositionBox from './PositionBox'
@@ -1236,6 +1236,11 @@ const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) =
     )
 }
 
+const UNDERGROUND_Y = -6.5 // below the river, above the cliffs' feet
+// The map's outline from above, as [x, -z]: square at the two bases, cut off at the two rounded corners
+const UNDERGROUND = new THREE.Shape(
+  [[-157, -50], [-157, -153], [-50, -153], [7, -100], [7, 3], [-100, 3]].map(([x, y]) => new THREE.Vector2(x, y)),
+)
 function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void; isMobileDevice: boolean }) {
   // The map, with small copies of its textures
   const gltf = useGLTF(MAP_URL, true, true, reportMapProgress)
@@ -1366,6 +1371,12 @@ function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void;
   return (
     <group>
       <primitive object={scene} scale={0.01} position={[0, 0, 0]} />
+      {/* The map has a hole in its ground wherever a tower or a nexus stands. Until it is built the sky would
+          shine through from below, so there is dark ground underneath. */}
+      <mesh position={[0, UNDERGROUND_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <shapeGeometry args={[UNDERGROUND]} />
+        <meshBasicMaterial color="#0c1512" fog={false} />
+      </mesh>
     </group>
   )
 }
@@ -1477,10 +1488,10 @@ function SummonersRift() {
   // The arXiv view is every other address: the PDF viewer reads the paper from the address
   const arxivView = !['/', '/projects', '/blog'].includes(pathname)
   const subView = projectsView || blogView || arxivView
-  // Home waits for everything: the full textures and every model, and only then the camera flies in. The other
+  // Home waits for the nexuses, the towers and the jungle, and then the camera flies in. The other
   // views open as soon as the map is there, so a link to a paper does not wait for the dragons.
-  const loaded = useSyncExternalStore(onEverythingLoaded, everythingLoaded, () => false)
-  // On a slow connection the textures and models are left out, and nothing waits for them
+  const loaded = useSyncExternalStore(onLoading, modelsStanding, () => false)
+  // On a slow connection the full textures and the models are left out, and nothing waits for them
   const { verdict } = useConnection()
   const held = verdict === 'held'
   useEffect(() => {
@@ -2338,7 +2349,7 @@ function AutoCameraState() {
 }
 
 // The loading screen: dark until the map is up, then clear, with only the bar left at the bottom. The bar
-// counts everything (see loading.ts), is eased towards what has arrived, never goes back, and reads 100 only
+// counts the map and its models (see loading.ts), is eased towards what has arrived, never goes back, and reads 100 only
 // once the camera may set off.
 function LoadingScreen({ clear, done }: { clear: boolean; done: boolean }) {
   const best = useRef(0)

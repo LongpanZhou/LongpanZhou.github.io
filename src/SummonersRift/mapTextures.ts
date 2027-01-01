@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { behindLoadingScreen, texturesArriving } from './loading'
+import { behindLoadingScreen, modelsStanding, onLoading, texturesArriving } from './loading'
 
 // The map is shown before its textures have arrived at full size. The file the scene loads
 // (rift-lite.glb) holds every texture as a small picture, so it is a quarter of the size and the map
@@ -9,6 +9,7 @@ import { behindLoadingScreen, texturesArriving } from './loading'
 // scripts/split-map.mjs makes both from the one original file.
 const TEX_DIR = '/rift-tex/'
 const AT_ONCE = 10 // downloads running side by side
+const AT_ONCE_FIRST = 2 // the same while the models are still coming: the camera waits for those, not for these
 const STRIPS = 8 // how many pieces a full picture is sent to the graphics card in
 const STRIPS_LOADING = 4 // how many of them go in one frame behind the loading screen, where the camera stands still
 
@@ -145,9 +146,12 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
     }
   }
 
+  let running = 0
   const next = () => {
-    const entry = live ? waiting.shift() : undefined
+    if (!live || running >= (modelsStanding() ? AT_ONCE : AT_ONCE_FIRST)) return
+    const entry = waiting.shift()
     if (!entry) return
+    running++
     const [image, group] = entry
     map.parser.textureLoader
       .loadAsync(`${TEX_DIR}${image}.webp`)
@@ -164,14 +168,22 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
       .catch(() => {
         if (live) settle() // it keeps its small picture
       })
-      .finally(next)
+      .finally(() => {
+        running--
+        next()
+      })
   }
   if (waiting.length === 0) texturesArriving(1)
-  for (let i = 0; i < AT_ONCE; i++) next()
+  const fill = () => {
+    for (let i = 0; i < AT_ONCE; i++) next()
+  }
+  fill()
+  const stopListening = onLoading(fill)
 
   return () => {
     if (!live) return
     live = false
+    stopListening()
     cancelAnimationFrame(frame)
     arrived.forEach(({ image }) => image.close?.())
     sending?.image.close?.()

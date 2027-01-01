@@ -1,7 +1,8 @@
-// How far the rift has loaded: the map's own file, its full textures, and every model that stands on it.
-// The loading screen reads its bar from here, and the camera sets off once all three are in.
+// How far the rift has loaded: the map's own file, every model that stands on it (the nexuses, the towers
+// and the jungle), and the map's full textures. The loading screen reads its bar from here. The camera sets
+// off once the models stand; the textures go on sharpening the map during the flight.
 
-const WEIGHT = { map: 0.15, textures: 0.3, models: 0.55 } // roughly their share of the bytes
+const MAP_SHARE = 0.2 // of the bytes the loading screen waits for: the map's file, and the rest is models
 const OPENED = 0.15 // the share of a model that is left once its file is here: opening it and its shaders
 const STALLED_MS = 20_000 // nothing at all arriving for this long: the rest is not waited for
 
@@ -11,6 +12,7 @@ let models: { id: string; url: string }[] | null = null // null until the list i
 const files = new Map<string, number>() // how much of each model's file has arrived (0 to 1)
 const placed = new Set<string>()
 
+let standing = false
 let complete = false
 let movedAt = 0
 const listeners = new Set<() => void>()
@@ -22,12 +24,11 @@ const modelsFraction = () => {
   return sum / models.length
 }
 
-/** How much of everything is here (0 to 1). */
-export const loadedFraction = () => map * WEIGHT.map + textures * WEIGHT.textures + modelsFraction() * WEIGHT.models
+/** How much is here of what the camera waits for (0 to 1). */
+export const loadedFraction = () => map * MAP_SHARE + modelsFraction() * (1 - MAP_SHARE)
 
 /** The same without the map's own file: how much of the textures and models is here. */
-export const restFraction = () =>
-  (textures * WEIGHT.textures + modelsFraction() * WEIGHT.models) / (WEIGHT.textures + WEIGHT.models)
+export const restFraction = () => (textures + modelsFraction()) / 2
 
 let covered = true
 /** Whether the camera still stands behind the loading screen, so that work may hold up a frame unseen. */
@@ -36,24 +37,29 @@ export const loadingScreenDone = () => {
   covered = false
 }
 
-/** Whether the map wears its full textures and every model stands on it (one that failed is not waited for). */
+/** Whether every model stands on the map (one that failed is not waited for). */
+export const modelsStanding = () => standing
+/** The same, and the map wears its full textures. */
 export const everythingLoaded = () => complete
-export function onEverythingLoaded(listener: () => void) {
+/** Called when the models stand, and again when everything is here. */
+export function onLoading(listener: () => void) {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
   }
 }
 
-function finish() {
-  if (complete) return
-  complete = true
+function settle(models: boolean, everything: boolean) {
+  if (models === standing && everything === complete) return
+  standing = models
+  complete = everything
   listeners.forEach((listener) => listener())
 }
 
 function moved() {
   movedAt = performance.now()
-  if (textures >= 1 && models?.every(({ id }) => placed.has(id))) finish()
+  const stand = standing || !!models?.every(({ id }) => placed.has(id))
+  settle(stand, complete || (stand && textures >= 1))
 }
 
 export function mapArriving(fraction: number) {
@@ -86,7 +92,7 @@ export function watchForStall() {
   movedAt = performance.now()
   const timer = window.setInterval(() => {
     if (document.hidden) movedAt = performance.now()
-    else if (performance.now() - movedAt > STALLED_MS) finish()
+    else if (performance.now() - movedAt > STALLED_MS) settle(true, true)
     if (complete) window.clearInterval(timer)
   }, 1000)
   return () => window.clearInterval(timer)

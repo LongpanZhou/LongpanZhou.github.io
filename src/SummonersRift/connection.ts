@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react'
-import { onEverythingLoaded } from './loading'
+import { everythingLoaded, onLoading } from './loading'
 
 // Whether the connection is fast enough for the large files: the map's full textures and the models. The
 // map's own file always comes first and has to be there anyway, so its download is the measure. On a slow
 // connection the rest is not downloaded unless the visitor asks for it, and the notice says so
 // (SlowNotice.tsx). The map is then shown with the small textures it came with.
-export const REST_MB = 37 // the full textures and the models that stand on the map, together
+export const REST_MB = 32 // the full textures and the models that stand on the map, as they are sent (compressed)
 const TOO_LONG_S = 45 // more than this for the rest is too slow
 const REMEMBER = 'rift-slow-connection'
 
@@ -65,7 +65,9 @@ export function judgeConnection(mapUrl: string) {
 export const downloadAnyway = () => set({ verdict: 'asked' })
 
 // Once it is all here it comes from the browser's cache the next time
-onEverythingLoaded(() => remember(0))
+onLoading(() => {
+  if (everythingLoaded()) remember(0)
+})
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener)

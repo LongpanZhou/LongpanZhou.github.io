@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { REST_MB, downloadAnyway, useConnection } from './connection'
-import { everythingLoaded, onEverythingLoaded, restFraction } from './loading'
+import { everythingLoaded, onLoading, restFraction } from './loading'
 import './SlowNotice.css'
 
 const howLong = (seconds: number) =>
@@ -10,7 +10,7 @@ const howLong = (seconds: number) =>
 // them after all. While they come in it shows how far they are, and then it goes away.
 export default function SlowNotice() {
   const { verdict, seconds, saver } = useConnection()
-  const loaded = useSyncExternalStore(onEverythingLoaded, everythingLoaded, () => false)
+  const loaded = useSyncExternalStore(onLoading, everythingLoaded, () => false)
   const [closed, setClosed] = useState(false)
   const [percent, setPercent] = useState(0)
   const asked = verdict === 'asked'
