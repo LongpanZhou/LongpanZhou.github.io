@@ -15,6 +15,7 @@ import { BAKED_POSES } from './riftPoses'
 import { EDITOR_ENABLED, editState, editorStore, loadAdded, loadOpenToolbars, loadDeleted, loadLocked, loadNames, dropStaleLayout, loadOverrides, loadPaths, loadTypeScales, saveAdded, saveOpenToolbars, saveDeleted, saveLocked, saveNames, saveOverrides, savePaths, saveTypeScales } from './riftEdit'
 import type { AddedEntry, InventoryTile, PathPoints, Pose } from './riftEdit'
 import ModelBoundary from './ModelBoundary'
+import { expectModels, modelPlaced } from './loading'
 import { useModelSleep, useSleepyAnimations, viewRadius } from './modelSleep'
 import './RiftLock.css'
 
@@ -502,15 +503,17 @@ function fittedInstance(url: string, source: THREE.Object3D, height: number, tin
 
 // Hides a model until the graphics card has its shaders ready, which it prepares in the background. Drawn
 // at once, the first model of each kind would hold up the page until they are done.
-function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE.Object3D) {
+function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE.Object3D, entityId?: string) {
   const { gl, camera, scene } = useThree()
   useLayoutEffect(() => {
     const object = group.current
     if (!object) return
     let waiting = true
     const show = () => {
-      if (waiting) object.visible = true
+      if (!waiting) return
       waiting = false
+      object.visible = true
+      if (entityId) modelPlaced(entityId)
     }
     object.visible = false
     gl.compileAsync(model, camera, scene).then(show, show)
@@ -519,7 +522,7 @@ function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE
       show()
       window.clearTimeout(timer)
     }
-  }, [group, model, gl, camera, scene])
+  }, [group, model, gl, camera, scene, entityId])
 }
 
 // A static League model, fitted to `height` and tinted when a team colour is given.
@@ -528,7 +531,7 @@ function FittedModel({ url, height, tint, entityId }: { url: string; height: num
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height, tint), [url, gltf, height, tint])
   const group = useRef<THREE.Group>(null)
   useModelSleep(group, height) // out of view, its bones are left alone
-  useShadersFirst(group, scene)
+  useShadersFirst(group, scene, entityId)
   const pop = usePop(group, true) // it grows in when the site has loaded
   useEffect(() => {
     if (!entityId) return
@@ -606,7 +609,7 @@ function MonsterModel({
   const root = useRef<THREE.Group>(null)
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height), [url, gltf, height])
   const { awake, step } = useModelSleep(root, height) // out of view, it neither animates nor updates its bones
-  useShadersFirst(root, scene)
+  useShadersFirst(root, scene, entityId)
   const { actions, mixer } = useSleepyAnimations(gltf.animations, root, awake, step)
   const plan = useMemo(() => planClips(gltf.animations.map((a) => a.name), clip), [gltf.animations, clip])
   const epic = useMemo(() => isEpicModel(url), [url])
@@ -1290,7 +1293,7 @@ function Placed({ item, pose }: { item: Item; pose: Pose }) {
             }
       }
     >
-      <ModelBoundary name={edit.names[item.id] || item.name}>
+      <ModelBoundary name={edit.names[item.id] || item.name} onFail={() => modelPlaced(item.id)}>
         <Suspense fallback={null}>{body}</Suspense>
       </ModelBoundary>
       {/* The box stands on a point above the head, so it grows upward however tall it gets (folded, with the
@@ -1432,36 +1435,6 @@ function RouteLine({ points, y, active }: { points: PathPoints; y: number; activ
 const modelUrl = (item: Item) =>
   item.monster ? `${M}${item.monster.file}` : item.url ?? (item.kind === 'nexus' ? NEXUS_MODEL : TURRET)
 
-/**
- * Downloads the files of the models on the map without opening them, so the browser has them when they are
- * put on it. Opening them is what takes the computer's time; downloading does not.
- */
-export async function downloadModels() {
-  const gone = new Set(loadDeleted(DEFAULT_DELETED))
-  const items = [...ITEMS.filter((i) => !gone.has(i.id)), ...loadAdded(DEFAULT_ADDED).map(itemFromEntry)]
-  const urls = new Set(items.filter((i): i is Item => i !== null).map(modelUrl))
-  const parts = new Set<string>()
-  await Promise.all(
-    [...urls].map(async (url) => {
-      try {
-        const file = await (await fetch(url)).arrayBuffer()
-        // Some models keep data they have in common in files of its own (scripts/share-model-parts.mjs),
-        // named in the list at the start of the model. Those lists are short.
-        const length = new DataView(file).getUint32(12, true)
-        if (length > 400_000) return
-        const { buffers = [] } = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 20, length))) as { buffers?: { uri?: string }[] }
-        for (const { uri } of buffers) {
-          if (!uri || uri.startsWith('data:') || parts.has(uri)) continue
-          parts.add(uri)
-          await (await fetch(new URL(uri, new URL(url, window.location.href)))).arrayBuffer()
-        }
-      } catch {
-        // The loader asks for it again, and reports it if it is really missing
-      }
-    }),
-  )
-}
-
 // The models are put on the map a few at a time: sixty at once, each with its floating box, is a stall
 const FIRST_MODELS = 6
 const MORE_MODELS = 4
@@ -1570,6 +1543,7 @@ export default function RiftModels({ hideTags = false, hideBoxes = false }: { hi
   }, [added, deleted, localTiles])
 
   const shown = useGradually(items.length)
+  useEffect(() => expectModels(items.map((item) => ({ id: item.id, url: modelUrl(item) }))), [items])
 
   const poseOf = useCallback((item: Item): Pose => overrides[item.id] ?? item.pose, [overrides])
   const selectedItem = useMemo(() => items.find((i) => i.id === selected) ?? null, [items, selected])

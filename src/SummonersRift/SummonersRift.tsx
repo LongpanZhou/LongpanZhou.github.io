@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useMemo, useState, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from 'react'
 import { useLocation } from '../router'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, useGLTF, useProgress } from '@react-three/drei'
+import { OrbitControls, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { leavePanel } from '../utils/panelMotion'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -11,8 +11,9 @@ import Linkedin from '../profile/icons/linkedin.svg'
 import Github from '../profile/icons/github.svg'
 import Leetcode from '../profile/icons/leetcode.svg'
 import { isMobile } from '../utils/isMobile'
-import RiftModels, { downloadModels } from './RiftModels'
-import { mapMostlySharp, onMapMostlySharp, sharpenMap } from './mapTextures'
+import RiftModels from './RiftModels'
+import { sharpenMap } from './mapTextures'
+import { everythingLoaded, loadedFraction, mapArriving, modelArriving, onEverythingLoaded, watchForStall } from './loading'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
 import PositionBox from './PositionBox'
@@ -1201,12 +1202,10 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
   return null
 }
 
-// The map is one 6 MB file, and it is the only thing the loading screen waits for: the map with small
-// copies of its textures (the full ones follow, see mapTextures.ts). How much of it has arrived (0 to 1)
-// is read off the download itself, so the bar moves while it comes in. Counting finished files, as
-// drei's useProgress does, would leave the bar at zero until the whole file was there.
+// The map itself, with small copies of its textures (the full ones follow, see mapTextures.ts), so it can be
+// seen early and sharpens in view. How much of each file has arrived is read off the download itself, so the
+// loading bar moves while a large one comes in.
 const MAP_URL = '/rift-lite.glb'
-let mapFraction = 0
 const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) => {
   // Every model shares this one loader, and this runs on every use of it: wrap its load only once
   type Load = (url: string, onLoad: (data: unknown) => void, onProgress?: (e: ProgressEvent) => void, onError?: (e: unknown) => void) => void
@@ -1225,12 +1224,12 @@ const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) =
     load(
       url,
       onLoad,
-      url !== MAP_URL
-        ? onProgress
-        : (e) => {
-            if (e.total > 0) mapFraction = Math.min(1, e.loaded / e.total)
-            onProgress?.(e)
-          },
+      (e) => {
+        const fraction = e.total > 0 ? Math.min(1, e.loaded / e.total) : 0
+        if (url === MAP_URL) mapArriving(fraction)
+        else modelArriving(url, fraction)
+        onProgress?.(e)
+      },
       onError,
     )
 }
@@ -1427,6 +1426,9 @@ function SocialLink({ href, title, icon, alt, mobile, external = false }: {
 function SummonersRift() {
   const [noGraphics, setNoGraphics] = useState<unknown>(null)
   if (noGraphics) throw noGraphics // caught by the SiteBoundary round the map, which says so
+  // The map is up, still blurred: the loading screen turns clear, and what is left is seen arriving
+  const [mapUp, setMapUp] = useState(false)
+  // The camera may set off and the panels be drawn
   const [isReady, setIsReady] = useState(false)
   // Mount the Three.js Canvas only after the first paint, so the nav bar and
   // loading screen are on screen and interactive before the GLB parse (which
@@ -1456,14 +1458,9 @@ function SummonersRift() {
     const timer = window.setTimeout(() => setLoaderGone(true), 700)
     return () => window.clearTimeout(timer)
   }, [isReady])
-  // Most of the map wears its full textures: the models may load now
-  const mapSharp = useSyncExternalStore(onMapMostlySharp, mapMostlySharp)
   const [goingHome, setGoingHome] = useState(true)
   const [startCinema, setStartCinema] = useState(false)
   const [showCenterPanel, setShowCenterPanel] = useState(false)
-  // The first fly-in is over, or the visitor went elsewhere. The models are put on the map then: opening
-  // their files would make the flight stutter. Until then they are only downloaded.
-  const [arrived, setArrived] = useState(false)
   // Set by the Profile button, so the profile panel can be reopened without moving the camera
   const [profileOpen, setProfileOpen] = useState(false)
   // /projects is the same map seen from above, with the README and every repo drawn over it
@@ -1474,6 +1471,13 @@ function SummonersRift() {
   // The arXiv view is every other address: the PDF viewer reads the paper from the address
   const arxivView = !['/', '/projects', '/blog'].includes(pathname)
   const subView = projectsView || blogView || arxivView
+  // Home waits for everything: the full textures and every model, and only then the camera flies in. The other
+  // views open as soon as the map is there, so a link to a paper does not wait for the dragons.
+  const loaded = useSyncExternalStore(onEverythingLoaded, everythingLoaded, () => false)
+  useEffect(() => {
+    if (mapUp && (loaded || subView)) setIsReady(true)
+  }, [mapUp, loaded, subView])
+  useEffect(() => (mapUp ? watchForStall() : undefined), [mapUp])
   const view: MapView = projectsView ? 'projects' : blogView ? 'blog' : arxivView ? 'arxiv' : 'home'
   const [showProjects, setShowProjects] = useState(false)
   const [userInteracted, setUserInteracted] = useState(false)
@@ -1496,20 +1500,6 @@ function SummonersRift() {
     setShowCenterPanel(near)
   }, [])
   
-  useEffect(() => {
-    if (arrived || !isReady) return
-    if (subView || !goingHome) {
-      setArrived(true)
-      return
-    }
-    // Near home the profile is drawn first; the models and the layout editor follow it
-    const timer = window.setTimeout(() => setArrived(true), showCenterPanel ? 2200 : 8000)
-    return () => window.clearTimeout(timer)
-  }, [arrived, isReady, subView, goingHome, showCenterPanel])
-  useEffect(() => {
-    if (mapSharp && !arrived) void downloadModels()
-  }, [mapSharp]) // eslint-disable-line react-hooks/exhaustive-deps
-
   // Entering the Projects view clears the home panels; leaving it sends the camera back home
   const wasProjectsView = useRef(false)
   useEffect(() => {
@@ -1804,7 +1794,8 @@ function SummonersRift() {
   
   // Handle model ready
   const handleReady = useCallback(() => {
-    setIsReady(true)
+    mapArriving(1)
+    setMapUp(true)
   }, [])
   
   // Handle start exploring
@@ -1947,10 +1938,9 @@ function SummonersRift() {
           <SummonersRiftModel onReady={handleReady} isMobileDevice={mobile} />
         </Suspense>
 
-        {/* Towers, nexuses and champions built from real CC0 models. They are mounted, and so start to
-            load, once the map is up, most of it wears its full textures and the camera has flown in: about
-            twenty megabytes of models loading from the start would hold the map up. Each one appears as it arrives. */}
-        {mapSharp && arrived && (
+        {/* Towers, nexuses and champions built from real CC0 models. They start to load once the map is up,
+            beside its full textures, and each one appears on the map as it arrives. */}
+        {mapUp && (
           <Suspense fallback={null}>
             {/* The floating tags over the models are off in the arXiv view, and back as they were elsewhere */}
             {/* They are for editing, so they only show with the editor (or when switched on from its small pill) */}
@@ -2008,7 +1998,7 @@ function SummonersRift() {
       )}
 
       {/* Loading Overlay with Progress */}
-      {!loaderGone && <LoadingScreen done={isReady} />}
+      {!loaderGone && <LoadingScreen clear={mapUp} done={isReady} />}
 
       {/* Center Content - Only show button when secret is false, show full panel when secret is true */}
       {goingHome && showCenterPanel && !secret && (
@@ -2056,7 +2046,8 @@ function SummonersRift() {
       )}
 
       {/* Layout editor pill and panel (open by default, once the profile is closed) */}
-      {!subView && <LayoutEditorUI fold={profileUp} onEditing={setEditorOpen} />}
+      {/* Last of all: its button would otherwise sit alone over the loading screen */}
+      {!subView && drawn && <LayoutEditorUI fold={profileUp} onEditing={setEditorOpen} />}
 
       {/* Quick button to bring the profile back after it has been closed. Not while the camera is on its way
           home: the profile itself comes when it is there */}
@@ -2333,16 +2324,10 @@ function AutoCameraState() {
   return <span className={`controls-info__state${on ? ' controls-info__state--on' : ''}`}>{on ? 'on' : 'off'}</span>
 }
 
-// Enhanced loading screen with progress
-function LoadingScreen({ done }: { done: boolean }) {
-  // Most of the bar is the map's file arriving, by its bytes. The rest is the map being unpacked, for
-  // which drei's progress (loaded items over known items) is the only measure: more items are
-  // discovered while loading, so that number can start high and fall back. The bar shows the highest
-  // value reached so far, eased toward it, and only reads 100 once the scene is ready (this screen
-  // then fades away).
-  const { progress: raw } = useProgress()
-  const rawRef = useRef(raw)
-  rawRef.current = raw
+// The loading screen: dark until the map is up, then clear, with only the bar left at the bottom. The bar
+// counts everything (see loading.ts), is eased towards what has arrived, never goes back, and reads 100 only
+// once the camera may set off.
+function LoadingScreen({ clear, done }: { clear: boolean; done: boolean }) {
   const best = useRef(0)
   if (done) best.current = 100
   const [progress, setProgress] = useState(0)
@@ -2352,8 +2337,7 @@ function LoadingScreen({ done }: { done: boolean }) {
     const tick = (t: number) => {
       const k = 1 - Math.exp(-((t - last) / 1000) * 7.5)
       last = t
-      const now = mapFraction < 1 ? mapFraction * 90 : 90 + Math.min(rawRef.current, 100) * 0.09
-      best.current = Math.max(best.current, Math.min(now, 99))
+      best.current = Math.max(best.current, Math.min(loadedFraction() * 100, 99))
       setProgress((p) => (best.current - p < 0.05 ? best.current : p + (best.current - p) * k))
       frame = requestAnimationFrame(tick)
     }
@@ -2361,7 +2345,7 @@ function LoadingScreen({ done }: { done: boolean }) {
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  return <Loader label="Loading Summoner's Rift" progress={progress} done={done} />
+  return <Loader label="Loading Summoner's Rift" progress={progress} clear={clear} done={done} />
 }
 
 // Loading indicator for Suspense

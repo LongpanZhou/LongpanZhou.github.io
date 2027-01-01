@@ -196,8 +196,8 @@ export function movedParts(source: THREE.Object3D, clip: THREE.AnimationClip, ke
 }
 
 // ---------------------------------------------------------------------------------------------
-// When the site has loaded. Spawns wait for it, so they are seen: the models are ready while the loading
-// screen is still up.
+// When the map can be seen: the loading screen has turned clear. Spawns wait for it, so they are seen, and
+// the rest of the loading shows the models taking their places.
 
 let revealed = typeof document === 'undefined'
 const revealListeners = new Set<() => void>()
@@ -215,8 +215,8 @@ export function onRevealed(fn: () => void) {
 if (typeof document !== 'undefined') {
   let quiet = 0
   const poll = window.setInterval(() => {
-    // Two quiet looks in a row: no loading screen, no boot sequence
-    quiet = document.querySelector('.loading-overlay, .boot') ? 0 : quiet + 1
+    // Two quiet looks in a row: no loading screen over the map, no boot sequence
+    quiet = document.querySelector('.loading-overlay:not(.loading-overlay--clear), .boot') ? 0 : quiet + 1
     if (quiet >= 2) {
       window.clearInterval(poll)
       window.setTimeout(() => {

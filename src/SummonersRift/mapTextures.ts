@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { everythingLoaded, texturesArriving } from './loading'
 
 // The map is shown before its textures have arrived at full size. The file the scene loads
 // (rift-lite.glb) holds every texture as a small picture, so it is a quarter of the size and the map
@@ -8,10 +9,8 @@ import * as THREE from 'three'
 // scripts/split-map.mjs makes both from the one original file.
 const TEX_DIR = '/rift-tex/'
 const AT_ONCE = 10 // downloads running side by side
-// The models start to load when this much of the map is sharp. The largest surfaces come first, so it is
-// reached after about 40 of the 112 pictures, or 7 of the 15 MB; the small props sharpen beside the models.
-const ENOUGH = 2 / 3
-const STRIPS = 8 // how many pieces a full picture is sent to the graphics card in, one per frame
+const STRIPS = 8 // how many pieces a full picture is sent to the graphics card in
+const STRIPS_LOADING = 4 // how many of them go in one frame behind the loading screen, where the camera stands still
 
 // What the loader hands back for the map: only the parts used here
 interface LoadedMap {
@@ -20,17 +19,6 @@ interface LoadedMap {
     json: { textures?: { source?: number; extensions?: Record<string, { source?: number }> }[] }
     associations: Map<unknown, { textures?: number } | undefined>
     textureLoader: { loadAsync: (url: string) => Promise<unknown> }
-  }
-}
-
-let mostlySharp = false
-const listeners = new Set<() => void>()
-/** Whether most of the map wears its full textures (one that failed counts, and keeps its small copy). */
-export const mapMostlySharp = () => mostlySharp
-export function onMapMostlySharp(listener: () => void) {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
   }
 }
 
@@ -97,22 +85,24 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
   const waiting = [...groups].sort((a, b) => b[1].size - a[1].size)
   const arrived: { group: Group; image: Picture }[] = []
   let sending: { group: Group; image: Picture; source: THREE.Texture; full: Map<THREE.Texture, THREE.Texture>; strip: number } | null = null
-  const total = waiting.reduce((sum, [, group]) => sum + group.size, 0)
+  const total = waiting.length
   let settled = 0
   let frame = 0
 
-  const settle = (size: number) => {
-    settled += size
-    if (settled < total * ENOUGH || mostlySharp) return
-    mostlySharp = true
-    listeners.forEach((listener) => listener())
+  const settle = () => {
+    settled++
+    texturesArriving(settled / total)
   }
 
   // Sending a whole 2048 x 2048 picture to the graphics card keeps it busy for 30 ms and more, and the
   // camera is flying in and the interface is being drawn meanwhile. So a picture goes in strips, one per
-  // frame, into a texture of its own, which takes the small one's place when it is complete.
+  // frame (a few while the loading screen is up), into a texture of its own, which takes the small one's place when it is complete.
   const place = () => {
     frame = 0
+    for (let n = everythingLoaded() ? 1 : STRIPS_LOADING; n > 0 && (sending || arrived.length > 0); n--) placeStrip()
+    if (sending || arrived.length > 0) frame = requestAnimationFrame(place)
+  }
+  const placeStrip = () => {
     if (!sending) {
       const first = arrived.shift()
       if (!first) return
@@ -149,11 +139,10 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
     if (last) {
       sending = null
       image.close?.()
-      settle(group.size)
+      settle()
     } else {
       sending.strip++
     }
-    if (sending || arrived.length > 0) frame = requestAnimationFrame(place)
   }
 
   const next = () => {
@@ -173,11 +162,11 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
         if (!frame) frame = requestAnimationFrame(place)
       })
       .catch(() => {
-        if (live) settle(group.size) // it keeps its small picture
+        if (live) settle() // it keeps its small picture
       })
       .finally(next)
   }
-  if (waiting.length === 0) settle(0)
+  if (waiting.length === 0) texturesArriving(1)
   for (let i = 0; i < AT_ONCE; i++) next()
 
   return () => {
