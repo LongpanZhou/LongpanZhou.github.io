@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import gsap from 'gsap'
+import { coverFinder } from '../utils/panelStack'
 import './DrawFrame.css'
 
 // Reusable draw-in wrapper. Elements inside the wrapper marked with data-draw
@@ -615,6 +616,7 @@ class HudDrawer {
         const box = this.boxes.get(entry.target as HTMLElement)
         if (box) this.place(box)
       }
+      this.relayout() // it may cover more or less of the others now
     })
     // New HUD panels are mounted directly under the rift root (no subtree
     // observation, so the per-frame text updates inside panels do not fire it).
@@ -657,6 +659,7 @@ class HudDrawer {
     window.clearTimeout(this.resizeTimer)
     this.resizeTimer = window.setTimeout(() => {
       for (const box of this.boxes.values()) if (box) this.place(box)
+      this.cover()
     }, 150)
   }
 
@@ -692,7 +695,17 @@ class HudDrawer {
     this.relayoutRaf = requestAnimationFrame(() => {
       this.relayoutRaf = 0
       for (const box of this.boxes.values()) if (box) this.place(box)
+      this.cover()
     })
+  }
+
+  // The boxes are all drawn in one layer above the panels. Where a panel lies over another one, the box of the
+  // lower one must not show through.
+  private cover() {
+    const clip = coverFinder()
+    for (const [target, box] of this.boxes) {
+      if (box) box.node.style.clipPath = clip(target, box.x, box.y, box.w, box.h)
+    }
   }
 
   // Marks panels as not drawn yet, so the next time one appears it is drawn by the agents even
@@ -800,6 +813,7 @@ class HudDrawer {
     this.overlay.appendChild(box.node)
     this.sizes?.observe(target)
     this.boxes.set(target, box)
+    this.relayout()
     if (target.closest('.panel-min')) {
       // Minimized (or inside a minimized panel): nothing is drawn. The box is settled and hidden,
       // and the panel's items are released so they show normally when it is restored.
@@ -1264,6 +1278,7 @@ class HudDrawer {
   }
 
   private prune() {
+    this.relayout()
     for (const [target, box] of this.boxes) {
       if (target.isConnected) continue
       if (box) {

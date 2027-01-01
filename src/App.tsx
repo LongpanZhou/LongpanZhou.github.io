@@ -3,6 +3,7 @@ import { useLocation } from './router';
 import Nav from './components/Nav/Nav';
 import Loader from './components/Loader';
 import SiteBoundary from './components/SiteBoundary';
+import { titleOf } from './data/titles';
 import './App.css';
 import './components/TargetLock.css';
 
@@ -33,6 +34,11 @@ function App() {
   const PAGES = ['/welcome', '/profile', '/animalclicks'];
   const isPdf = !['/', '/projects', '/blog', ...PAGES].includes(location.pathname) && !location.pathname.startsWith('/blog/');
   const isHome = ['/', '/projects', '/blog'].includes(location.pathname) || isPdf;
+
+  // The address changes without a new page, so the title has to be changed by hand
+  useEffect(() => {
+    document.title = titleOf(location.pathname);
+  }, [location.pathname]);
 
   // The home page's text cannot be selected. Other pages keep normal selection.
   useEffect(() => {

@@ -40,9 +40,12 @@ function fromGitHub(repos: GitHubRepo[]): Project[] {
     );
 }
 
+const ASK_AGAIN_MS = 60 * 1000;
+
 /**
  * The project list plus whether the live fetch is still pending. The list is empty while loading, and
- * stays so if GitHub cannot be reached and this browser has no earlier list.
+ * stays so while GitHub cannot be reached and this browser has no earlier list. GitHub is then asked again
+ * every minute, so the list comes by itself (its limit of requests per hour is the usual reason).
  */
 export function useProjects(enabled = true): { projects: Project[]; loading: boolean } {
   const [list, setList] = useState<Project[]>([]);
@@ -51,15 +54,22 @@ export function useProjects(enabled = true): { projects: Project[]; loading: boo
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    fetchRepos(controller.signal)
-      .then((repos) => setList(fromGitHub(repos)))
-      .catch(() => {
-        /* the page says that the list could not be loaded */
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
+    let again = 0;
+    const ask = () =>
+      fetchRepos(controller.signal)
+        .then((repos) => setList(fromGitHub(repos)))
+        .catch(() => {
+          // The page says that the list could not be loaded
+          if (!controller.signal.aborted) again = window.setTimeout(ask, ASK_AGAIN_MS);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    void ask();
+    return () => {
+      window.clearTimeout(again);
+      controller.abort();
+    };
   }, [enabled]);
 
   return { projects: list, loading };

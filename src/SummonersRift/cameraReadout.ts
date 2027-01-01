@@ -24,3 +24,12 @@ const subscribe = (listener: () => void) => {
   }
 }
 export const useCameraReadout = () => useSyncExternalStore(subscribe, () => current)
+
+// Whether the camera is flying by itself, for the Controls box
+let auto = false
+export function setCameraAuto(next: boolean) {
+  if (auto === next) return
+  auto = next
+  listeners.forEach((listener) => listener())
+}
+export const useCameraAuto = () => useSyncExternalStore(subscribe, () => auto)

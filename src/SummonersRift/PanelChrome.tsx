@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { leavePanel, morphPanel } from '../utils/panelMotion'
+import { raisePanel } from '../utils/panelStack'
 
 // A drag handle and minimize button for a HUD panel. Render it as a child of the panel: it
 // finds the panel through its parent element. Dragging uses the CSS `translate` property, which
@@ -89,7 +90,32 @@ export default function PanelChrome({
     maxWidth: '',
     minHeight: '',
   })
-  const persist = (minValue: boolean) => save(id, { ...offset.current, min: minValue, ...(sizeRef.current ?? {}) })
+  // Where the user put the panel and how large. In a window that is too small for that it is moved and made
+  // smaller, and it goes back when the window is large again.
+  const wanted = useRef<{ x: number; y: number; w?: number; h?: number }>({ x: 0, y: 0 })
+  const persist = (minValue: boolean) => {
+    wanted.current = { ...offset.current, ...(sizeRef.current ?? {}) }
+    save(id, { ...wanted.current, min: minValue })
+  }
+
+  // Moves the panel just far enough to be on screen
+  const keepOnScreen = (panel: HTMLElement) => {
+    const rect = panel.getBoundingClientRect()
+    if (!rect.width) return
+    let dx = 0
+    let dy = 0
+    if (rect.right > window.innerWidth - 4) dx = window.innerWidth - 4 - rect.right
+    if (rect.left + dx < 4) dx = 4 - rect.left
+    if (rect.bottom > window.innerHeight - 4) dy = window.innerHeight - 4 - rect.bottom
+    if (rect.top + dy < NAV_HEIGHT) dy = NAV_HEIGHT - rect.top
+    if (dx === 0 && dy === 0) return
+    offset.current = { x: offset.current.x + dx, y: offset.current.y + dy }
+    panel.style.translate = `${offset.current.x}px ${offset.current.y}px`
+  }
+  const sizeFor = (size: { w: number; h: number }) => ({
+    w: clamp(size.w, minWidth, window.innerWidth - 8),
+    h: clamp(size.h, minHeight, window.innerHeight - NAV_HEIGHT - 4),
+  })
 
   // Explicit sizes win over the panel's own width/max-height, so a resized box is exactly the
   // size the user dragged even when the original CSS had min/max constraints.
@@ -107,6 +133,15 @@ export default function PanelChrome({
   // its name by an earlier version must not hide its contents.
   const [min, setMin] = useState(() => (onHide || noButton ? false : load(id).min))
 
+  // A panel that has just left the 3D scene still wears the transform that stood it there: the scene is taken
+  // down a moment later. It has to go before anything below measures the panel.
+  useLayoutEffect(() => {
+    const panel = bar.current?.parentElement
+    if (!panel || panel.classList.contains('css3d-panel') || !panel.style.transform.startsWith('matrix3d')) return
+    panel.style.transform = ''
+    panel.style.visibility = ''
+  }, [id])
+
   // Text inside a resizable panel scales with its width. The natural size is captured before a
   // remembered size is restored, so the scale reflects how far the user has shrunk the box.
   useLayoutEffect(() => {
@@ -115,8 +150,10 @@ export default function PanelChrome({
     // The natural size is taken before a remembered size is restored. A panel that is hidden at
     // mount (width 0) takes it the first time it has a size.
     let base: { w: number; h: number } | null = null
-    const natural = panel.getBoundingClientRect()
-    if (natural.width > 20 && natural.height > 10) base = { w: natural.width, h: natural.height }
+    // Layout sizes, which a transform (the panel growing as it appears) does not change
+    const sizeNow = () => ({ w: panel.offsetWidth, h: panel.offsetHeight })
+    const natural = sizeNow()
+    if (natural.w > 20 && natural.h > 10) base = natural
     // Content zooms to fit the box in both directions, so a resized box never needs scrollbars
     if (id !== 'editor') panel.classList.add('panel-fit')
     // Text-only boxes: pick the largest zoom at which the wrapped content still fits the box. The
@@ -143,13 +180,16 @@ export default function PanelChrome({
         else panel.style.setProperty('--hud-scale', '1')
         return
       }
-      const rect = panel.getBoundingClientRect()
+      const now = sizeNow()
       if (!base) {
-        if (rect.width > 20 && rect.height > 10) base = { w: rect.width, h: rect.height }
+        if (now.w > 20 && now.h > 10) base = now
         else return
       }
       // Steps of 1/50 keep the zoom from changing on every sub-pixel of a drag
-      const raw = clamp(Math.min(rect.width / base.w, rect.height / base.h), 0.25, 2)
+      // The height only counts once the user has set it. Until then it follows the content, and content that
+      // follows the height in turn would shrink step by step.
+      const byHeight = panel.dataset.fitted ? now.h / base.h : Infinity
+      const raw = clamp(Math.min(now.w / base.w, byHeight), 0.25, 2)
       panel.style.setProperty('--hud-scale', (Math.round(raw * 50) / 50).toFixed(2))
     }
     apply()
@@ -168,6 +208,7 @@ export default function PanelChrome({
     if (!panel) return
     const saved = load(id)
     offset.current = { x: saved.x, y: saved.y }
+    wanted.current = { x: saved.x, y: saved.y, w: saved.w, h: saved.h }
     panel.style.translate = `${saved.x}px ${saved.y}px`
     if (resizable) {
       original.current = {
@@ -179,17 +220,15 @@ export default function PanelChrome({
         minHeight: panel.style.minHeight,
       }
       if (saved.w && saved.h) {
-        applySize(
-          panel,
-          clamp(saved.w, minWidth, window.innerWidth - 24),
-          clamp(saved.h, minHeight, window.innerHeight - NAV_HEIGHT - 8),
-        )
+        const size = sizeFor({ w: saved.w, h: saved.h })
+        applySize(panel, size.w, size.h)
       }
     }
     // Leave the panel as it was found. A panel that stays mounted while its chrome is rebuilt (the
     // music player, which has its own state in each view) must not keep the previous instance's
     // position or size.
     return () => {
+      window.dispatchEvent(new Event('hud-relayout')) // what it covered shows again
       panel.style.translate = ''
       if (resizable) {
         panel.style.width = original.current.width
@@ -210,19 +249,9 @@ export default function PanelChrome({
     panel.classList.toggle('panel-min', min)
     // When the panel opens up, make sure it fits: if there is no room to the right or below, it
     // opens to the left or upwards instead, by moving just far enough to stay on screen.
-    if (!min) {
-      const rect = panel.getBoundingClientRect()
-      let dx = 0
-      let dy = 0
-      if (rect.right > window.innerWidth - 4) dx = window.innerWidth - 4 - rect.right
-      if (rect.left + dx < 4) dx = 4 - rect.left
-      if (rect.bottom > window.innerHeight - 4) dy = window.innerHeight - 4 - rect.bottom
-      if (rect.top + dy < NAV_HEIGHT) dy = NAV_HEIGHT - rect.top
-      if (dx !== 0 || dy !== 0) {
-        offset.current = { x: offset.current.x + dx, y: offset.current.y + dy }
-        panel.style.translate = `${offset.current.x}px ${offset.current.y}px`
-        persist(false)
-      }
+    // A panel in the 3D scene is placed by the scene.
+    if (!min && !panel.classList.contains('css3d-panel')) {
+      keepOnScreen(panel)
     }
     // The drawn HUD boxes follow at once, so a collapsed panel does not keep its big box
     window.dispatchEvent(new Event('hud-relayout'))
@@ -230,6 +259,32 @@ export default function PanelChrome({
     morphFrom.current = null
     return () => panel.classList.remove('panel-min')
   }, [min, id])
+
+  // The window got another size: back to where the user wants the panel, as far as it fits
+  useEffect(() => {
+    let width = window.innerWidth
+    let height = window.innerHeight
+    const onWindow = () => {
+      // The panels also send this event themselves, for the drawn boxes
+      if (width === window.innerWidth && height === window.innerHeight) return
+      width = window.innerWidth
+      height = window.innerHeight
+      const panel = bar.current?.parentElement
+      if (!panel || panel.classList.contains('css3d-panel')) return
+      cancelDemo()
+      const { x, y, w, h } = wanted.current
+      if (w && h) {
+        const size = sizeFor({ w, h })
+        applySize(panel, size.w, size.h)
+      }
+      offset.current = { x, y }
+      panel.style.translate = `${x}px ${y}px`
+      keepOnScreen(panel)
+      window.dispatchEvent(new Event('hud-relayout'))
+    }
+    window.addEventListener('resize', onWindow)
+    return () => window.removeEventListener('resize', onWindow)
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const minRef = useRef(min)
   minRef.current = min
@@ -308,10 +363,15 @@ export default function PanelChrome({
       if (target?.closest('button, input, textarea, select, a, audio, label, [data-nodrag], .panel-resize')) return
       e.preventDefault()
     }
+    // A press anywhere on it puts the panel on top. After the press has been handled: a README panel also sets
+    // its own place in the pile then.
+    const onPress = () => requestAnimationFrame(() => raisePanel(panel))
+    panel.addEventListener('pointerdown', onPress, true)
     panel.addEventListener('pointerdown', onDown)
     panel.addEventListener('mousedown', onMouseDown)
     panel.addEventListener('dblclick', onDouble)
     return () => {
+      panel.removeEventListener('pointerdown', onPress, true)
       panel.removeEventListener('pointerdown', onDown)
       panel.removeEventListener('mousedown', onMouseDown)
       panel.removeEventListener('dblclick', onDouble)
@@ -349,7 +409,7 @@ export default function PanelChrome({
     e.stopPropagation()
     cancelDemo()
     const startRect = panel.getBoundingClientRect()
-    const start = { px: e.clientX, py: e.clientY, x: offset.current.x, y: offset.current.y, rect: startRect }
+    const start = { px: e.clientX, py: e.clientY, rect: startRect }
 
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - start.px
@@ -383,8 +443,9 @@ export default function PanelChrome({
       const after = panel.getBoundingClientRect()
       const fixX = dir.includes('e') ? start.rect.left - after.left : dir.includes('w') ? start.rect.right - after.right : 0
       const fixY = dir.includes('s') ? start.rect.top - after.top : dir.includes('n') ? start.rect.bottom - after.bottom : 0
-      const x = start.x + fixX
-      const y = start.y + fixY
+      // From where it is now, which is where it was measured: not from where the drag began
+      const x = offset.current.x + fixX
+      const y = offset.current.y + fixY
       offset.current = { x, y }
       panel.style.translate = `${x}px ${y}px`
       sizeRef.current = { w: Math.round(w), h: Math.round(h) }
@@ -555,6 +616,31 @@ export default function PanelChrome({
   )
 }
 
+// Puts a dragged button or box where the user left it, or as near to that as the window allows, also when the
+// window gets another size
+function useSavedPlace(
+  id: string,
+  ref: React.RefObject<HTMLElement | null>,
+  offset: React.MutableRefObject<{ x: number; y: number }>,
+) {
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = ref.current
+      if (!el) return
+      const { x, y } = load(id)
+      el.style.translate = `${x}px ${y}px`
+      const r = el.getBoundingClientRect()
+      const dx = clamp(0, 4 - r.left, window.innerWidth - 4 - r.right)
+      const dy = clamp(0, NAV_HEIGHT - r.top, window.innerHeight - 4 - r.bottom)
+      offset.current = { x: x + dx, y: y + dy }
+      el.style.translate = `${x + dx}px ${y + dy}px`
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [id, ref, offset])
+}
+
 // A button that can be dragged anywhere on screen. A plain click still triggers onClick; a drag
 // does not. Its position is remembered in this browser under `id`.
 export function DragButton({
@@ -572,13 +658,7 @@ export function DragButton({
   const offset = useRef({ x: 0, y: 0 })
   const justDragged = useRef(false)
 
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const saved = load(id)
-    offset.current = { x: saved.x, y: saved.y }
-    el.style.translate = `${saved.x}px ${saved.y}px`
-  }, [id])
+  useSavedPlace(id, ref, offset)
 
   const startDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
     const el = ref.current
@@ -643,13 +723,7 @@ export function DragBox({ id, style, children }: { id: string; style: CSSPropert
   const ref = useRef<HTMLDivElement>(null)
   const offset = useRef({ x: 0, y: 0 })
 
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const saved = load(id)
-    offset.current = { x: saved.x, y: saved.y }
-    el.style.translate = `${saved.x}px ${saved.y}px`
-  }, [id])
+  useSavedPlace(id, ref, offset)
 
   const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = ref.current

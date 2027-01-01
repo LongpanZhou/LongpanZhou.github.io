@@ -38,7 +38,7 @@
 
 .rift-doc__title {
   margin: 0;
-  font-family: var(--hex-font-heading, 'Beaufort for LOL', serif);
+  font-family: var(--hex-font-heading);
   color: var(--hex-gold, #c8aa6e);
   font-size: 18px;
   letter-spacing: 3px;
@@ -114,11 +114,16 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), 0 0 18px rgba(10, 200, 255, 0.12);
 }
 
+.rift-doc__grid .project-card,
+.rift-doc__grid .project-card * {
+  font-family: var(--hud-font-text);
+}
+
 .rift-doc__grid .project-card__header { margin-bottom: 8px; gap: 8px; }
 
 .rift-doc__grid .project-card__name {
-  font-size: 15px;
-  letter-spacing: 0.5px;
+  font-size: 18px;
+  letter-spacing: 0.3px;
   overflow-wrap: anywhere;
 }
 
@@ -133,7 +138,7 @@
 .rift-doc__grid .project-card__topics { margin-bottom: 10px; gap: 5px; }
 
 .rift-doc__grid .project-card__topic {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
   letter-spacing: 0.4px;
@@ -143,8 +148,8 @@
 .rift-doc__grid .project-card__desc {
   flex: 1;
   margin: 0 0 14px;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 15.5px;
+  line-height: 1.4;
   color: #b4b0a4;
   display: -webkit-box;
   -webkit-line-clamp: 4;
@@ -350,7 +355,7 @@ html.rift-dragging * {
   color: #f0e6d2;
 }
 .rift-chip__name {
-  font: 700 14px var(--hex-font-heading, 'Beaufort for LOL', serif);
+  font: 700 14px var(--hex-font-heading);
   letter-spacing: 0.5px;
   white-space: nowrap;
   overflow: hidden;
@@ -408,7 +413,7 @@ html.rift-dragging * {
 .rift-doc__empty-heading {
   margin: 0 0 8px;
   color: var(--hex-gold, #c8aa6e);
-  font-family: var(--hex-font-heading, 'Beaufort for LOL', serif);
+  font-family: var(--hex-font-heading);
   font-size: 20px;
   letter-spacing: 3px;
   text-transform: uppercase;

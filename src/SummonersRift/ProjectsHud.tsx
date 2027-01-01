@@ -265,7 +265,19 @@ function RepoReadme({
         opacity: 0.4,
         transformOrigin: '0 0',
       },
-      { x: 0, y: 0, scaleX: 1, scaleY: 1, opacity: 1, duration: 0.55, ease: 'power3.out', clearProps: 'transform,opacity' },
+      {
+        x: 0,
+        y: 0,
+        scaleX: 1,
+        scaleY: 1,
+        opacity: 1,
+        duration: 0.55,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+        // The borders of the panels it now covers are cut off where it lies
+        onUpdate: () => void window.dispatchEvent(new Event('hud-relayout')),
+        onComplete: () => void window.dispatchEvent(new Event('hud-relayout')),
+      },
     );
     return () => {
       gsap.killTweensOf(el);
@@ -479,7 +491,7 @@ export default function ProjectsHud({ projects }: { projects: Project[] }) {
           <div className="rift-doc__empty" role="status" data-hud-fade>
             <div className="rift-doc__empty-heading">Projects could not be loaded from GitHub</div>
             <div className="rift-doc__empty-sub">
-              Try again in a few minutes, or see them on{' '}
+              This page keeps trying. Until then, see them on{' '}
               <a href={`https://github.com/${GH_USER}?tab=repositories`} target="_blank" rel="noopener noreferrer">
                 github.com/{GH_USER}
               </a>

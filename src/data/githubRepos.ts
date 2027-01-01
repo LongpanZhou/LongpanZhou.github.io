@@ -72,19 +72,41 @@ export async function fetchRepos(signal?: AbortSignal): Promise<GitHubRepo[]> {
   const cached = readCache();
   if (cached && Date.now() - cached.fetchedAt < TTL_MS) return cached.repos;
   try {
-    return await fetchFresh(signal);
+    return await fetchPatiently(signal);
   } catch (error) {
     if (cached && !signal?.aborted) return cached.repos;
     throw error;
   }
 }
 
+const RETRY_AFTER_MS = [1500, 4000];
+
+/** One dropped request must not leave the page without projects: try again, unless GitHub itself said no. */
+async function fetchPatiently(signal?: AbortSignal): Promise<GitHubRepo[]> {
+  for (const delay of RETRY_AFTER_MS) {
+    try {
+      return await fetchFresh(signal);
+    } catch (error) {
+      if (signal?.aborted || error instanceof RefusedError) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      signal?.throwIfAborted();
+    }
+  }
+  return fetchFresh(signal);
+}
+
+/** GitHub answered with a 4xx, such as 403 for too many requests: asking again at once does not help. */
+class RefusedError extends Error {}
+
 async function fetchFresh(signal?: AbortSignal): Promise<GitHubRepo[]> {
   const res = await fetch(
     `https://api.github.com/users/${GH_USER}/repos?per_page=100&type=owner&sort=pushed`,
     { signal, headers: { Accept: 'application/vnd.github+json' } },
   );
-  if (!res.ok) throw new Error(`GitHub API responded ${res.status}`);
+  if (!res.ok) {
+    const message = `GitHub API responded ${res.status}`;
+    throw res.status < 500 ? new RefusedError(message) : new Error(message);
+  }
 
   const raw = (await res.json()) as RawRepo[];
   const repos: GitHubRepo[] = raw

@@ -31,6 +31,7 @@
 .controls-info h3 {
   margin: 0 0 15px 0;
   color: #c8aa6e;
+  font-family: var(--hex-font-heading);
   font-size: 18px;
   text-transform: uppercase;
   letter-spacing: 2px;
@@ -46,14 +47,28 @@
 
 .controls-info li {
   color: #a09b8c;
-  font-size: 14px;
-  line-height: 1.55;
-  margin-bottom: 8px;
+  font-size: 15.5px;
+  line-height: 1.4;
+  margin-bottom: 7px;
   white-space: nowrap;
 }
 
 .controls-info li strong {
   color: #00d4ff;
+}
+
+/* Whether the auto camera is flying, beside its key */
+.controls-info__state {
+  margin-left: 6px;
+  padding: 0 7px;
+  border: 1px solid rgba(160, 155, 140, 0.5);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.controls-info__state--on {
+  border-color: #0ac8ff;
+  color: #0ac8ff;
 }
 
 /* A low window: the list is tighter, so that the box ends above the music player */
@@ -67,7 +82,32 @@
   }
 
   .controls-info li {
-    margin-bottom: 4px;
+    margin-bottom: 1px;
+  }
+}
+
+/* Lower still, as in a window zoomed to 150%: smaller text, so that no line is cut off */
+@media (min-width: 769px) and (max-height: 680px) {
+  .controls-info:not([data-fitted]) {
+    padding: 12px 16px;
+    min-width: 200px;
+  }
+
+  .controls-info:not([data-fitted]) h3 {
+    font-size: 15px;
+    margin-bottom: 5px;
+    padding-bottom: 5px;
+  }
+
+  .controls-info:not([data-fitted]) li {
+    font-size: 12.5px;
+    line-height: 1.25;
+    margin-bottom: 0;
+  }
+
+  .controls-info:not([data-fitted]) .controls-info__state {
+    font-size: 10.5px;
+    line-height: 1.1;
   }
 }
 
@@ -448,6 +488,11 @@
   display: none;
 }
 
+/* A box made larger than its content needs keeps it in the middle */
+.panel-fit[data-fitted]:not(.panel-fill) {
+  align-content: safe center;
+}
+
 /* Text-only boxes (Position) reflow their text to fill the box: it wraps and grows to the largest
    size that fits, and the lines stay centred vertically. */
 .panel-fit.panel-fill > :not(.panel-chrome):not(.panel-resize) {
@@ -470,9 +515,10 @@
   text-align: center;
 }
 
-/* Controls, once resized: the text takes the whole box. Tight padding and gaps, the heading on
-   top and the six keys spread over the rest of the height. */
+/* Controls, once resized: the text takes the whole box. Tight gaps, the heading on
+   top and the keys spread over the rest of the height. */
 .controls-info.panel-fill[data-fitted] {
+  padding: 14px 20px !important;
   display: flex;
   flex-direction: column;
   text-align: left;

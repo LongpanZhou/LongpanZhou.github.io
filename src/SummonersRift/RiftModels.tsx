@@ -1480,8 +1480,9 @@ function useGradually(total: number) {
 }
 
 // hideTags turns the floating tags over the models (and the editing that goes with them) off for
-// as long as it is set, without touching the saved setting, so it comes back as it was.
-export default function RiftModels({ hideTags = false }: { hideTags?: boolean }) {
+// as long as it is set, without touching the saved setting, so it comes back as it was. hideBoxes takes away
+// the same tags, but a model can still be clicked for its name.
+export default function RiftModels({ hideTags = false, hideBoxes = false }: { hideTags?: boolean; hideBoxes?: boolean }) {
   const [lock, setLock] = useState<LockInfo | null>(null)
   // A name label that was locked onto an entity goes when the arXiv view comes
   useEffect(() => {
@@ -1500,7 +1501,8 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
   })
   // The editor is active while its panel is open or the floating boxes are shown, so models can be
   // picked and dragged even with the panel folded away. Hiding both gives the normal view again.
-  const editing = EDITOR_ENABLED && !hideTags && (panelOpen || boxes)
+  const showBoxes = boxes && !hideTags && !hideBoxes
+  const editing = EDITOR_ENABLED && !hideTags && !hideBoxes && (panelOpen || boxes)
   const [typeScales, setTypeScales] = useState<Record<string, number>>(() => ({ ...PIT_TYPE_SCALES, ...loadTypeScales(DEFAULT_SCALES) }))
   const [names, setNames] = useState<Record<string, string>>(() => loadNames(DEFAULT_NAMES))
   const [added, setAdded] = useState<AddedEntry[]>(() => loadAdded(DEFAULT_ADDED))
@@ -1779,6 +1781,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
         return { ...prev, [id]: [...list.slice(0, start), ...simplify(list.slice(start), ROUTE_TOLERANCE)] }
       })
     }
+    editState.drawing = true
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
@@ -1794,6 +1797,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
     window.addEventListener('pointerup', onUp)
     window.addEventListener('keydown', onKey)
     return () => {
+      editState.drawing = false
       window.removeEventListener('pointerdown', onDown, true)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
@@ -1918,8 +1922,8 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
   }, [])
 
   const editValue = useMemo<EditContextValue>(
-    () => ({ interactive: !hideTags, version: toolbarVersion, editing, boxes: boxes && !hideTags, selected, beginDrag, adjust: adjustItem, reset: resetItem, select: setSelected, typeScales, names, rename: renameItem, finishRename, remove: removeItem, locked: lockedSet, toggleLock, duplicate: duplicateItem, paths, drawingPath, startPath, endPath: () => setDrawingPath(null), undoPath, clearPath }),
-    [toolbarVersion, editing, boxes, hideTags, selected, beginDrag, adjustItem, resetItem, typeScales, names, renameItem, finishRename, removeItem, lockedSet, toggleLock, duplicateItem, paths, drawingPath, startPath, undoPath, clearPath],
+    () => ({ interactive: !hideTags, version: toolbarVersion, editing, boxes: showBoxes, selected, beginDrag, adjust: adjustItem, reset: resetItem, select: setSelected, typeScales, names, rename: renameItem, finishRename, remove: removeItem, locked: lockedSet, toggleLock, duplicate: duplicateItem, paths, drawingPath, startPath, endPath: () => setDrawingPath(null), undoPath, clearPath }),
+    [toolbarVersion, editing, showBoxes, hideTags, selected, beginDrag, adjustItem, resetItem, typeScales, names, renameItem, finishRename, removeItem, lockedSet, toggleLock, duplicateItem, paths, drawingPath, startPath, undoPath, clearPath],
   )
 
   // The editor's pill and panel live in the page (LayoutEditorUI), outside this canvas. Publish

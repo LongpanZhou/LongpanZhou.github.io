@@ -15,7 +15,7 @@ export const RESTORE_ADDRESS = `(function (l) {
 // shows it. A phone or tablet gets none of it, only the notice.
 export const PRELOAD = `(function (l) {
   if (/Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)) {
-    document.documentElement.className = 'is-mobile';
+    document.documentElement.classList.add('is-mobile');
     return;
   }
   var add = function (rel, href, as, cross) {

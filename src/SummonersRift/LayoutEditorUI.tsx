@@ -76,7 +76,9 @@ let hintPlayed = false
 
 // `fold`: the profile is on screen, or about to be. The two would cover each other, so until it is closed the
 // editor is its small pill, unless the visitor opens it by hand.
-export default function LayoutEditorUI({ fold }: { fold: boolean }) {
+// `onEditing` is told whether the floating boxes may show: with the full editor, or when they were switched on
+// from the pill.
+export default function LayoutEditorUI({ fold, onEditing }: { fold: boolean; onEditing: (editing: boolean) => void }) {
   const snap = useSyncExternalStore(editorStore.subscribe, editorStore.getSnapshot)
   const [openAnyway, setOpenAnyway] = useState(false)
   const [lastFold, setLastFold] = useState(fold)
@@ -85,6 +87,13 @@ export default function LayoutEditorUI({ fold }: { fold: boolean }) {
     setOpenAnyway(false)
   }
   const open = snap.panelOpen && (!fold || openAnyway)
+  const [boxesAlone, setBoxesAlone] = useState(false) // the floating boxes without the full editor
+  useEffect(() => onEditing(open || boxesAlone), [open, boxesAlone, onEditing])
+  const alone = boxesAlone && snap.boxes
+  const toggleAlone = () => {
+    setBoxesAlone(!alone)
+    if (!alone && !snap.boxes) editorStore.actions.toggleBoxes()
+  }
   const expand = () => {
     setOpenAnyway(true)
     if (!snap.panelOpen) editorStore.actions.toggle()
@@ -295,11 +304,11 @@ export default function LayoutEditorUI({ fold }: { fold: boolean }) {
             font: 'inherit',
             cursor: 'pointer',
           }}
-            onClick={editorStore.actions.toggleBoxes}
-            title={snap.boxes ? 'Hide the floating boxes over the models' : 'Show the floating boxes over the models'}
-            aria-label={snap.boxes ? 'Hide the floating boxes' : 'Show the floating boxes'}
+            onClick={toggleAlone}
+            title={alone ? 'Hide the floating boxes over the models' : 'Show the floating boxes over the models'}
+            aria-label={alone ? 'Hide the floating boxes' : 'Show the floating boxes'}
           >
-            {snap.boxes ? '◉' : '○'}
+            {alone ? '◉' : '○'}
           </button>
           <button
             type="button"
@@ -343,8 +352,9 @@ export default function LayoutEditorUI({ fold }: { fold: boolean }) {
         position: 'fixed',
         top: 70,
         right: 12,
-        width: 'min(820px, calc(100vw - 24px))',
-        maxHeight: 'calc(100vh - 90px)',
+        // Beside the Position box and above the Profile button
+        width: 'clamp(460px, calc(100vw - 375px), 820px)',
+        maxHeight: 'calc(100vh - 140px)',
         padding: 14,
         fontSize: 12,
         zIndex: 1000,

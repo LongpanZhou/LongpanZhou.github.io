@@ -87,7 +87,7 @@
 .loading-text {
   margin: 0 0 20px;
   color: #c8aa6e;
-  font-family: "Beaufort for LOL", "Times New Roman", serif;
+  font-family: var(--hex-font-heading);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 3px;
