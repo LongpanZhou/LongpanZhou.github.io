@@ -14,7 +14,7 @@ body { margin: 0; }
   padding: 24px;
   text-align: center;
   color: #c8aa6e;
-  font-family: "Beaufort for LOL", "Times New Roman", serif;
+  font-family: var(--hex-font-heading, "Times New Roman"), serif;
 }
 #mobile-notice h1 { font-size: 22px; letter-spacing: 3px; text-transform: uppercase; margin: 0; }
 #mobile-notice p { color: #a09b8c; max-width: 320px; line-height: 1.6; margin: 0; }

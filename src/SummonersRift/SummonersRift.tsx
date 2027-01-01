@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useMemo, useState, useEffect, useLayoutEffect, useCallback, useSyncExternalStore } from 'react'
 import { useLocation } from '../router'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, Grid, useGLTF, useProgress } from '@react-three/drei'
+import { OrbitControls, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { leavePanel } from '../utils/panelMotion'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -11,12 +11,16 @@ import Linkedin from '../profile/icons/linkedin.svg'
 import Github from '../profile/icons/github.svg'
 import Leetcode from '../profile/icons/leetcode.svg'
 import { isMobile } from '../utils/isMobile'
-import RiftModels, { downloadModels } from './RiftModels'
-import { mapMostlySharp, onMapMostlySharp, sharpenMap } from './mapTextures'
+import RiftModels from './RiftModels'
+import { sharpenMap } from './mapTextures'
+import { judgeConnection, useConnection } from './connection'
+import SlowNotice from './SlowNotice'
+import { loadedFraction, loadingScreenDone, mapArriving, modelArriving, modelsStanding, onLoading, watchForStall } from './loading'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
 import PositionBox from './PositionBox'
-import { setCameraReadout } from './cameraReadout'
+import { setCameraAuto, setCameraReadout, useCameraAuto } from './cameraReadout'
+import Sky from './Sky'
 import LayoutEditorUI from './LayoutEditorUI'
 import { editState } from './riftEdit'
 import { HudDraw } from '../components/DrawFrame'
@@ -89,6 +93,8 @@ const formatTime = (seconds: number) => {
 // PanelChrome keeps --hud-scale in sync with the panel's width.
 // The box's content is zoomed as a whole (see .panel-fit in the CSS), so text, buttons and gaps
 // inside scale together. Only the box's own padding needs the scale applied by hand.
+// The profile's width before it is resized: it leaves the boxes on the left (270px wide) uncovered
+const PROFILE_WIDTH = 'clamp(480px, calc(100vw - 580px), 700px)'
 const hud = (px: number) => `${px}px`
 const hudPad = (px: number) => `calc(${px}px * var(--hud-scale, 1))`
 
@@ -151,14 +157,14 @@ function MusicPlayer({
     }
   }, [volume])
 
-  // Also trigger on explicit user interaction prop
+  // Also trigger on explicit user interaction prop. Not on a change of volume: that would start the music
+  // again after it was paused.
   useEffect(() => {
     if (onUserInteraction && audioRef.current) {
       const audio = audioRef.current
       audio.muted = false
       
       if (audio.paused) {
-        audio.volume = volume
         audio.play().then(() => {
           hasStartedRef.current = true
           setIsPlaying(true)
@@ -169,7 +175,7 @@ function MusicPlayer({
         setIsPlaying(true)
       }
     }
-  }, [onUserInteraction, volume])
+  }, [onUserInteraction])
 
   // Use ref to track isPlaying inside event handlers without causing re-subscriptions
   const isPlayingRef = useRef(isPlaying)
@@ -182,7 +188,7 @@ function MusicPlayer({
     if (!audio) return
 
     const updateTime = () => setCurrentTime(audio.currentTime)
-    const updateDuration = () => setDuration(audio.duration)
+    const updateDuration = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0)
     const handleEnded = () => {
       // Play next track when current ends
       setCurrentTrackIndex((prev) => (prev + 1) % PLAYLIST.length)
@@ -196,13 +202,14 @@ function MusicPlayer({
     }
 
     audio.addEventListener('timeupdate', updateTime)
-    audio.addEventListener('loadedmetadata', updateDuration)
+    audio.addEventListener('durationchange', updateDuration)
+    updateDuration() // it may be known already: the file can arrive before this runs
     audio.addEventListener('ended', handleEnded)
     audio.addEventListener('canplay', handleCanPlay)
 
     return () => {
       audio.removeEventListener('timeupdate', updateTime)
-      audio.removeEventListener('loadedmetadata', updateDuration)
+      audio.removeEventListener('durationchange', updateDuration)
       audio.removeEventListener('ended', handleEnded)
       audio.removeEventListener('canplay', handleCanPlay)
     }
@@ -248,7 +255,9 @@ function MusicPlayer({
       bottom: '20px',
       left: '20px',
       zIndex: 1000,
-      padding: hudPad(12),
+      // In the 3D scene the grip sits on the top edge: the title starts below it. All in one property: a
+      // paddingTop of its own would take the top padding with it when it goes.
+      padding: music3d ? `20px ${hudPad(12)} ${hudPad(12)}` : hudPad(12),
       width: '240px',
       overflow: 'auto'
     }}
@@ -262,17 +271,18 @@ function MusicPlayer({
     {...(music3d ? {} : { 'data-hud-draw': 'Music player', 'data-hud-always': true, 'data-hud-order': 0.35 })}>
       {/* Each view keeps its own position, size and collapsed state for the player. The chrome is rebuilt
           when the view changes (the key), while the player and its audio keep playing. Both start in
-          the bottom-left corner: the ids are new, so no position saved for the old corner applies. */}
+          the bottom-left corner. The ids end in a number so that they can be made new: positions saved under
+          the earlier ones may be wrong, as coming back from the arXiv view used to save a bad one. */}
       {music3d && <div className="css3d-grip" data-rotate title="Drag sideways to turn" />}
       <PanelChrome
         key={view}
-        id={`music-${view}`}
+        id={`music-${view}-2`}
         label="Music"
         // Not in the 3D scene: the panel's measured size there is its size on the screen, with
         // perspective, so the text scaling that follows the box size would shrink the contents
         resizable={!music3d}
-        minWidth={130}
-        minHeight={90}
+        minWidth={180}
+        minHeight={128}
       />
       <audio
         ref={audioRef} 
@@ -286,6 +296,7 @@ function MusicPlayer({
       {/* Track Info */}
       <div style={{ marginBottom: '8px', textAlign: 'center' }}>
         <div style={{ 
+          fontFamily: 'var(--hex-font-heading)',
           fontSize: hud(13),
           fontWeight: 'bold',
           color: '#C8AA6E',
@@ -312,6 +323,8 @@ function MusicPlayer({
           max={duration || 0}
           value={currentTime}
           onChange={handleSeek}
+          aria-label="Position in the song"
+          aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
           style={{
             width: '100%',
             height: '4px',
@@ -341,6 +354,7 @@ function MusicPlayer({
       }} {...(music3d ? {} : { 'data-hud-draw': 'Playback', 'data-hud-always': true })}>
         <button
           onClick={prevTrack}
+          aria-label="Previous song"
           data-hud-fade
           style={{
             background: 'transparent',
@@ -372,6 +386,7 @@ function MusicPlayer({
         
         <button
           onClick={togglePlay}
+          aria-label={isPlaying ? 'Pause' : 'Play'}
           data-hud-fade
           style={{
             background: 'linear-gradient(135deg, #C8AA6E 0%, #A0885A 100%)',
@@ -402,6 +417,7 @@ function MusicPlayer({
 
         <button
           onClick={nextTrack}
+          aria-label="Next song"
           data-hud-fade
           style={{
             background: 'transparent',
@@ -446,6 +462,7 @@ function MusicPlayer({
           step="0.01"
           value={volume}
           onChange={handleVolumeChange}
+          aria-label="Volume"
           style={{
             flex: 1,
             height: '4px',
@@ -509,6 +526,20 @@ const ARXIV_SPOTS = {
 // How long after a view is opened its panel comes: just enough for the camera to be under way
 const VIEW_PANEL_MS = 120
 
+// The auto camera climbs at least this fast (units per second) until it is this high, clear of the trees
+const TAKE_OFF_Y = 14
+const TAKE_OFF_SPEED = 1.5
+
+// Where the visitor can fly: above the ground, and not so far that the map is out of sight
+const FLY_MIN = new THREE.Vector3(-300, 1.5, -170)
+const FLY_MAX = new THREE.Vector3(165, 220, 290)
+// How fast the keys move the camera, in units per second: slower near the ground, where everything is close
+const SLOW = 14
+const FAST = 48
+const FAST_Y = 70 // the height from which it is at its fastest
+const SHIFT = 2.5 // times faster with Shift held
+const MOVE_KEYS = ['w', 'a', 's', 'd', 'q', 'e', ' ']
+
 function CameraController({ controlsRef, mapReady, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
   controlsRef: React.MutableRefObject<any>,
   mapReady: boolean, // the first fly-in waits for the map, looking down on where it will be
@@ -520,7 +551,7 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
   startCinema: boolean,
   onNearHome: (near: boolean) => void
 }) {
-  const { camera, gl } = useThree()
+  const { camera, gl, scene } = useThree()
   const keysPressed = useRef<Set<string>>(new Set())
   const ctrlSince = useRef(0) // when Ctrl went down
   const ctrlStartY = useRef(0) // where the camera was when it did
@@ -529,7 +560,6 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
   const chordDoneFor = useRef(-1) // the Ctrl press whose nudge an undo has taken back
   // Home view, in world units per second. The camera speeds up and slows down instead of starting and
   // stopping at once, and covers the same ground on any screen refresh rate.
-  const moveSpeed = 30
   const moveVel = useRef(new THREE.Vector3())
   const autoVel = useRef(new THREE.Vector3()) // the auto camera's velocity, eased the same way
   const shake = useMemo(() => createCameraShake(), [])
@@ -539,6 +569,9 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
   const autoMoveTarget = useRef(new THREE.Vector3())
   const autoMoveSpeed = useRef(0.02)
   const rotationSpeed = useRef(0.01)
+  useEffect(() => setCameraAuto(autoMove && !goingHome && !projectsMode), [autoMove, goingHome, projectsMode])
+  // A flight to a place that was double-clicked, or back to the start (R)
+  const flight = useRef<{ position: THREE.Vector3; target: THREE.Vector3; time: number } | null>(null)
   
   // Reusable THREE.js objects to avoid GC pressure
   const tempQuaternion = useRef(new THREE.Quaternion())
@@ -686,11 +719,17 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
       if (field && (/^(input|textarea|select)$/i.test(field.tagName) || field.isContentEditable)) return
       const key = e.key.toLowerCase()
       
+      // A shortcut of the browser, not a move. (The Mac never reports the letter of one being let go, so the
+      // camera would fly on by itself.)
+      if (e.metaKey) return
+
       // Toggle auto-movement with 'C' key
-      if (key === 'c' && !e.ctrlKey && !e.metaKey) {
+      if (key === 'c' && !e.ctrlKey) {
         e.preventDefault()
+        flight.current = null
         setAutoMove(prev => !prev)
       } else {
+        if (MOVE_KEYS.includes(key) && !e.ctrlKey) takeOver.current()
         // Space lifts the camera, so the page must not scroll or press a focused button for it
         if (key === ' ' && field?.tagName !== 'BUTTON') e.preventDefault()
         if (key === 'control' && !keysPressed.current.has('control')) ctrlSince.current = performance.now()
@@ -715,6 +754,91 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
       window.removeEventListener('blur', releaseAll)
     }
   }, [])
+
+  // The visitor takes the camera: the auto camera and any flight stop, and the keys carry on from the speed
+  // it had, so there is no jolt
+  const takeOver = useRef(() => {})
+  takeOver.current = () => {
+    flight.current = null
+    if (!autoMove || goingHome || projectsMode) return
+    moveVel.current.copy(autoVel.current)
+    setAutoMove(false)
+  }
+
+  // Home view, once the profile is closed: dragging and scrolling take the camera over from the auto camera, a
+  // double click flies to what is under the pointer, and R flies back to the start
+  useEffect(() => {
+    if (projectsMode || goingHome) return
+    const el = gl.domElement
+    const pointer = new THREE.Vector2()
+    const ray = new THREE.Raycaster()
+    let from: { x: number; y: number } | null = null
+    const onDown = (e: PointerEvent) => {
+      from = { x: e.clientX, y: e.clientY }
+    }
+    const onMove = (e: PointerEvent) => {
+      // A click alone, which names a model, leaves the auto camera flying
+      if (!from || !e.buttons || Math.hypot(e.clientX - from.x, e.clientY - from.y) < 5) return
+      from = null
+      takeOver.current()
+    }
+    const onUp = () => {
+      from = null
+    }
+    const onWheel = () => takeOver.current()
+    const onDouble = (e: MouseEvent) => {
+      if (editState.drawing || editState.dragging) return
+      const box = el.getBoundingClientRect()
+      pointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2)
+      ray.setFromCamera(pointer, camera)
+      // What hangs far under the map is not a place to go to
+      const hit = ray.intersectObjects(scene.children, true).find((h) => (h.object as THREE.Mesh).isMesh && h.point.y > -3)
+      if (!hit) return
+      takeOver.current()
+      moveVel.current.set(0, 0, 0)
+      const back = new THREE.Vector3().subVectors(camera.position, hit.point).setY(0)
+      if (back.lengthSq() < 0.01) back.set(0, 0, 1)
+      flight.current = {
+        position: back.setLength(17).add(hit.point).add(new THREE.Vector3(0, 9, 0)).clamp(FLY_MIN, FLY_MAX),
+        target: hit.point.clone(),
+        time: 0,
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      const field = e.target as HTMLElement | null
+      if (field && (/^(input|textarea|select)$/i.test(field.tagName) || field.isContentEditable)) return
+      if (e.key.toLowerCase() !== 'r' || e.ctrlKey || e.metaKey || e.altKey) return
+      takeOver.current()
+      moveVel.current.set(0, 0, 0)
+      const look = new THREE.Vector3(0, 0, -lookDistance).applyEuler(new THREE.Euler(homePitchRad, homeYawRad, 0, 'YXZ'))
+      flight.current = { position: homePosition.clone(), target: look.add(homePosition), time: 0 }
+    }
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('dblclick', onDouble)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      flight.current = null
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('dblclick', onDouble)
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [projectsMode, goingHome, gl, scene, camera, homePosition, homePitchRad, homeYawRad])
+
+  // Keeps the camera in the space it may fly in. What it looks at is moved by as much, so it slides along the
+  // edge and does not turn.
+  const inside = useRef(new THREE.Vector3())
+  const keepInside = () => {
+    const shift = inside.current.copy(camera.position).clamp(FLY_MIN, FLY_MAX).sub(camera.position)
+    if (shift.lengthSq() < 1e-10) return
+    camera.position.add(shift)
+    controlsRef.current?.target.add(shift)
+  }
 
   // Throttle state updates to ~10fps instead of 60fps
   const lastUpdateTime = useRef(0)
@@ -970,6 +1094,20 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
       return
     }
 
+    // A flight to a place, slow as it sets off and as it arrives. It ends there, or when the visitor takes over.
+    const fly = flight.current
+    if (fly && controlsRef.current) {
+      const dt = Math.min(delta, 0.1)
+      fly.time += dt
+      const k = 1 - Math.exp(-3 * THREE.MathUtils.smoothstep(fly.time, 0, 0.7) * dt)
+      camera.position.lerp(fly.position, k)
+      controlsRef.current.target.lerp(fly.target, k)
+      controlsRef.current.update()
+      if (camera.position.distanceToSquared(fly.position) < 0.0025 || fly.time > 6) flight.current = null
+      throttledUpdate(now)
+      return
+    }
+
     // Auto-movement mode
     if (autoMove) {
       const time = state.clock.elapsedTime
@@ -996,6 +1134,10 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
       movementVec.current.copy(directionVec.current).multiplyScalar(speedVariation)
       autoVel.current.lerp(movementVec.current, 1 - Math.exp(-1.5 * dt))
       camera.position.addScaledVector(autoVel.current, dt)
+      // Near the ground it only ever climbs. It sets off from close to the point it looks at, and the orbit
+      // controls, which keep their distance from that point, could otherwise push it down through the map.
+      if (camera.position.y < TAKE_OFF_Y) camera.position.y += TAKE_OFF_SPEED * dt
+      const lowest = Math.min(camera.position.y, TAKE_OFF_Y)
 
       if (controlsRef.current) {
         const offsetX = Math.sin(time * rotationSpeed.current * 2) * 15
@@ -1012,6 +1154,7 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
         controlsRef.current.target.lerp(lookTargetVec.current, lerpAmount)
         controlsRef.current.update()
       }
+      if (camera.position.y < lowest) camera.position.y = lowest
 
       throttledUpdate(now)
       return
@@ -1019,6 +1162,7 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
 
     // Manual WASD controls: the keys set the speed the camera wants, and its real speed follows, so it
     // glides to a stop when the keys are let go
+    keepInside() // also after a drag, a pan or a zoom
     const keys = keysPressed.current
     const vel = moveVel.current
     if (keys.size === 0 && vel.lengthSq() === 0) return
@@ -1030,12 +1174,14 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
 
     rightVec.current.crossVectors(forwardVec.current, upVec.current).normalize()
     movementVec.current.set(0, 0, 0)
+    const moveSpeed = THREE.MathUtils.lerp(SLOW, FAST, THREE.MathUtils.smoothstep(camera.position.y, 2, FAST_Y)) * (keys.has('shift') ? SHIFT : 1)
 
     if (keys.has('w')) movementVec.current.addScaledVector(forwardVec.current, moveSpeed)
     if (keys.has('s')) movementVec.current.addScaledVector(forwardVec.current, -moveSpeed)
     if (keys.has('a')) movementVec.current.addScaledVector(rightVec.current, -moveSpeed)
     if (keys.has('d')) movementVec.current.addScaledVector(rightVec.current, moveSpeed)
-    if (keys.has('q') || keys.has('control')) movementVec.current.y -= moveSpeed
+    // Not Ctrl, as in the arXiv view: together with W it closes the page on Windows
+    if (keys.has('q')) movementVec.current.y -= moveSpeed
     if (keys.has('e') || keys.has(' ')) movementVec.current.y += moveSpeed
 
     vel.lerp(movementVec.current, 1 - Math.exp(-10 * dt))
@@ -1058,12 +1204,10 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
   return null
 }
 
-// The map is one 6 MB file, and it is the only thing the loading screen waits for: the map with small
-// copies of its textures (the full ones follow, see mapTextures.ts). How much of it has arrived (0 to 1)
-// is read off the download itself, so the bar moves while it comes in. Counting finished files, as
-// drei's useProgress does, would leave the bar at zero until the whole file was there.
+// The map itself, with small copies of its textures (the full ones follow, see mapTextures.ts), so it can be
+// seen early and sharpens in view. How much of each file has arrived is read off the download itself, so the
+// loading bar moves while a large one comes in.
 const MAP_URL = '/rift-lite.glb'
-let mapFraction = 0
 const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) => {
   // Every model shares this one loader, and this runs on every use of it: wrap its load only once
   type Load = (url: string, onLoad: (data: unknown) => void, onProgress?: (e: ProgressEvent) => void, onError?: (e: unknown) => void) => void
@@ -1082,24 +1226,33 @@ const reportMapProgress: NonNullable<Parameters<typeof useGLTF>[3]> = (loader) =
     load(
       url,
       onLoad,
-      url !== MAP_URL
-        ? onProgress
-        : (e) => {
-            if (e.total > 0) mapFraction = Math.min(1, e.loaded / e.total)
-            onProgress?.(e)
-          },
+      (e) => {
+        const fraction = e.total > 0 ? Math.min(1, e.loaded / e.total) : 0
+        if (url === MAP_URL) mapArriving(fraction)
+        else modelArriving(url, fraction)
+        onProgress?.(e)
+      },
       onError,
     )
 }
 
+const UNDERGROUND_Y = -6.5 // below the river, above the cliffs' feet
+// The map's outline from above, as [x, -z]: square at the two bases, cut off at the two rounded corners
+const UNDERGROUND = new THREE.Shape(
+  [[-157, -50], [-157, -153], [-50, -153], [7, -100], [7, 3], [-100, 3]].map(([x, y]) => new THREE.Vector2(x, y)),
+)
 function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void; isMobileDevice: boolean }) {
   // The map, with small copies of its textures
   const gltf = useGLTF(MAP_URL, true, true, reportMapProgress)
   const { scene } = gltf
   const gl = useThree((s) => s.gl)
 
-  // Once the map is up, its full textures are loaded and take the small ones' place
-  useEffect(() => sharpenMap(gltf as unknown as Parameters<typeof sharpenMap>[0], gl), [gltf, gl])
+  // Once the map is up, its full textures are loaded and take the small ones' place, unless the connection is
+  // too slow for them
+  const { verdict } = useConnection()
+  const sharp = verdict === 'go' || verdict === 'asked'
+  useEffect(() => judgeConnection(MAP_URL), [])
+  useEffect(() => (sharp ? sharpenMap(gltf as unknown as Parameters<typeof sharpenMap>[0], gl) : undefined), [gltf, gl, sharp])
 
   // Notify when model is ready
   useEffect(() => {
@@ -1156,6 +1309,7 @@ function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void;
             surface.opacity = 1.0
             surface.depthWrite = true
             surface.depthTest = true
+            surface.alphaToCoverage = surface.alphaTest > 0 // smooth edges on the leaves that are cut out
           }
         }
         
@@ -1217,6 +1371,12 @@ function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void;
   return (
     <group>
       <primitive object={scene} scale={0.01} position={[0, 0, 0]} />
+      {/* The map has a hole in its ground wherever a tower or a nexus stands. Until it is built the sky would
+          shine through from below, so there is dark ground underneath. */}
+      <mesh position={[0, UNDERGROUND_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <shapeGeometry args={[UNDERGROUND]} />
+        <meshBasicMaterial color="#0c1512" fog={false} />
+      </mesh>
     </group>
   )
 }
@@ -1230,6 +1390,25 @@ function SocialLink({ href, title, icon, alt, mobile, external = false }: {
 }) {
   const size = hud(mobile ? 40 : 50)
   const imgSize = hud(mobile ? 18 : 24)
+  const light = (el: HTMLElement, on: boolean) =>
+    Object.assign(
+      el.style,
+      on
+        ? {
+            background: 'rgba(10, 200, 255, 0.2)',
+            borderColor: '#0AC8FF',
+            color: '#0AC8FF',
+            transform: 'translateY(-5px) scale(1.1)',
+            boxShadow: '0 5px 25px rgba(10, 200, 255, 0.5)',
+          }
+        : {
+            background: 'rgba(200, 170, 110, 0.1)',
+            borderColor: '#C8AA6E',
+            color: '#C8AA6E',
+            transform: 'translateY(0) scale(1)',
+            boxShadow: '0 0 15px rgba(200, 170, 110, 0.2)',
+          },
+    )
   return (
     <a
       href={href}
@@ -1250,20 +1429,11 @@ function SocialLink({ href, title, icon, alt, mobile, external = false }: {
         clipPath: 'polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px)',
         boxShadow: '0 0 15px rgba(200, 170, 110, 0.2)'
       }}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.background = 'rgba(10, 200, 255, 0.2)'
-        e.currentTarget.style.borderColor = '#0AC8FF'
-        e.currentTarget.style.color = '#0AC8FF'
-        e.currentTarget.style.transform = 'translateY(-5px) scale(1.1)'
-        e.currentTarget.style.boxShadow = '0 5px 25px rgba(10, 200, 255, 0.5)'
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.background = 'rgba(200, 170, 110, 0.1)'
-        e.currentTarget.style.borderColor = '#C8AA6E'
-        e.currentTarget.style.color = '#C8AA6E'
-        e.currentTarget.style.transform = 'translateY(0) scale(1)'
-        e.currentTarget.style.boxShadow = '0 0 15px rgba(200, 170, 110, 0.2)'
-      }}
+      onMouseEnter={(e) => light(e.currentTarget, true)}
+      onMouseLeave={(e) => light(e.currentTarget, false)}
+      // The cut corners would also cut off the browser's own focus outline
+      onFocus={(e) => light(e.currentTarget, e.currentTarget.matches(':focus-visible'))}
+      onBlur={(e) => light(e.currentTarget, false)}
     >
       <img src={icon} alt={alt} style={{ width: imgSize, height: imgSize }} />
     </a>
@@ -1273,6 +1443,9 @@ function SocialLink({ href, title, icon, alt, mobile, external = false }: {
 function SummonersRift() {
   const [noGraphics, setNoGraphics] = useState<unknown>(null)
   if (noGraphics) throw noGraphics // caught by the SiteBoundary round the map, which says so
+  // The map is up, still blurred: the loading screen turns clear, and what is left is seen arriving
+  const [mapUp, setMapUp] = useState(false)
+  // The camera may set off and the panels be drawn
   const [isReady, setIsReady] = useState(false)
   // Mount the Three.js Canvas only after the first paint, so the nav bar and
   // loading screen are on screen and interactive before the GLB parse (which
@@ -1302,14 +1475,9 @@ function SummonersRift() {
     const timer = window.setTimeout(() => setLoaderGone(true), 700)
     return () => window.clearTimeout(timer)
   }, [isReady])
-  // Most of the map wears its full textures: the models may load now
-  const mapSharp = useSyncExternalStore(onMapMostlySharp, mapMostlySharp)
   const [goingHome, setGoingHome] = useState(true)
   const [startCinema, setStartCinema] = useState(false)
   const [showCenterPanel, setShowCenterPanel] = useState(false)
-  // The first fly-in is over, or the visitor went elsewhere. The models are put on the map then: opening
-  // their files would make the flight stutter. Until then they are only downloaded.
-  const [arrived, setArrived] = useState(false)
   // Set by the Profile button, so the profile panel can be reopened without moving the camera
   const [profileOpen, setProfileOpen] = useState(false)
   // /projects is the same map seen from above, with the README and every repo drawn over it
@@ -1320,10 +1488,24 @@ function SummonersRift() {
   // The arXiv view is every other address: the PDF viewer reads the paper from the address
   const arxivView = !['/', '/projects', '/blog'].includes(pathname)
   const subView = projectsView || blogView || arxivView
+  // Home waits for the nexuses, the towers and the jungle, and then the camera flies in. The other
+  // views open as soon as the map is there, so a link to a paper does not wait for the dragons.
+  const loaded = useSyncExternalStore(onLoading, modelsStanding, () => false)
+  // On a slow connection the full textures and the models are left out, and nothing waits for them
+  const { verdict } = useConnection()
+  const held = verdict === 'held'
+  useEffect(() => {
+    if (mapUp && (loaded || subView || held)) setIsReady(true)
+  }, [mapUp, loaded, subView, held])
+  useEffect(() => {
+    if (isReady) loadingScreenDone()
+  }, [isReady])
+  useEffect(() => (mapUp && !held ? watchForStall() : undefined), [mapUp, held])
   const view: MapView = projectsView ? 'projects' : blogView ? 'blog' : arxivView ? 'arxiv' : 'home'
   const [showProjects, setShowProjects] = useState(false)
   const [userInteracted, setUserInteracted] = useState(false)
   const controlsRef = useRef<any>(null)
+  const [editorOpen, setEditorOpen] = useState(false)
 
   // Mobile detection
   const mobile = useMemo(() => isMobile(), [])
@@ -1334,25 +1516,13 @@ function SummonersRift() {
     return params.get('secret') === 'false' ? false : true
   }, [])
   
+  const profileUp = secret && (goingHome || profileOpen) // on screen, or about to be
+  
   // onNearHome callback for CameraController to check distance
   const handleNearHome = useCallback((near: boolean) => {
     setShowCenterPanel(near)
   }, [])
   
-  useEffect(() => {
-    if (arrived || !isReady) return
-    if (subView || !goingHome) {
-      setArrived(true)
-      return
-    }
-    // Near home the profile is drawn first; the models and the layout editor follow it
-    const timer = window.setTimeout(() => setArrived(true), showCenterPanel ? 2200 : 8000)
-    return () => window.clearTimeout(timer)
-  }, [arrived, isReady, subView, goingHome, showCenterPanel])
-  useEffect(() => {
-    if (mapSharp && !arrived) void downloadModels()
-  }, [mapSharp]) // eslint-disable-line react-hooks/exhaustive-deps
-
   // Entering the Projects view clears the home panels; leaving it sends the camera back home
   const wasProjectsView = useRef(false)
   useEffect(() => {
@@ -1615,12 +1785,11 @@ function SummonersRift() {
 
   // Camera spawn at random position - use lazy initialization for initial state
   const [initialCamera] = useState(() => {
-    const position = {
-      x: -170 + Math.random() * (35 - (-170)),
-      y: 40 + Math.random() * 60,
-      z: -40 + Math.random() * (160 - (-40))
-    }
-    return position
+    // Beside the middle lane, on either side of it, so that both bases are in view, one left and one right,
+    // while the map loads and its towers go up
+    const side = Math.random() < 0.5 ? 1 : -1
+    const away = side * (58 + Math.random() * 8)
+    return { x: -70 + away, y: 78 + Math.random() * 12, z: 66 + away }
   })
   
   // Initialize camera state on mount only
@@ -1647,7 +1816,8 @@ function SummonersRift() {
   
   // Handle model ready
   const handleReady = useCallback(() => {
-    setIsReady(true)
+    mapArriving(1)
+    setMapUp(true)
   }, [])
   
   // Handle start exploring
@@ -1707,7 +1877,7 @@ function SummonersRift() {
               borderRadius: '8px',
               cursor: 'pointer',
               boxShadow: '0 0 15px rgba(10, 200, 255, 0.3)',
-              fontFamily: 'Beaufort for LOL, Times New Roman, serif',
+              fontFamily: 'var(--hex-font-heading)',
               transition: 'all 0.3s',
             }}
             aria-label={startCinema ? 'Exit Cinema Mode' : 'Enter Cinema Mode'}
@@ -1779,40 +1949,24 @@ function SummonersRift() {
         {/* Background */}
         <color attach="background" args={[SKY_COLOR]} />
         <fog attach="fog" args={[SKY_COLOR, 200, 500]} />
+        <Sky horizon={SKY_COLOR} />
         
         {/* Lighting - Mobile vs Desktop */}
         <ambientLight intensity={25} />
 
-
-        {/* Grid for reference */}
-        {!mobile && (
-                  <Grid
-          args={[200, 200]}
-          cellSize={2}
-          cellThickness={0.5}
-          cellColor="#c8aa6e"
-          sectionSize={10}
-          sectionThickness={1}
-          sectionColor="#00d4ff"
-          fadeDistance={150}
-          fadeStrength={1}
-          followCamera={false}
-          position={[0, -5, 0]}
-        />
-        )}
 
         {/* Load the Summoner's Rift Model */}
         <Suspense fallback={<LoadingIndicator />}>
           <SummonersRiftModel onReady={handleReady} isMobileDevice={mobile} />
         </Suspense>
 
-        {/* Towers, nexuses and champions built from real CC0 models. They are mounted, and so start to
-            load, once the map is up, most of it wears its full textures and the camera has flown in: about
-            twenty megabytes of models loading from the start would hold the map up. Each one appears as it arrives. */}
-        {mapSharp && arrived && (
+        {/* Towers, nexuses and champions built from real CC0 models. They start to load once the map is up,
+            beside its full textures, and each one appears on the map as it arrives. */}
+        {mapUp && (verdict === 'go' || verdict === 'asked') && (
           <Suspense fallback={null}>
             {/* The floating tags over the models are off in the arXiv view, and back as they were elsewhere */}
-            <RiftModels hideTags={arxivView} />
+            {/* They are for editing, so they only show with the editor (or when switched on from its small pill) */}
+            <RiftModels hideTags={arxivView} hideBoxes={subView || !editorOpen} />
           </Suspense>
         )}
 
@@ -1855,7 +2009,7 @@ function SummonersRift() {
           enableZoom={true}
           enablePan={true}
           enableRotate={true}
-          minDistance={10}
+          minDistance={4}
           maxDistance={200}
           maxPolarAngle={Math.PI / 2}
           target={[-67.85, 0, 60]}
@@ -1866,7 +2020,8 @@ function SummonersRift() {
       )}
 
       {/* Loading Overlay with Progress */}
-      {!loaderGone && <LoadingScreen done={isReady} />}
+      {drawn && <SlowNotice />}
+      {!loaderGone && <LoadingScreen clear={mapUp} done={isReady} />}
 
       {/* Center Content - Only show button when secret is false, show full panel when secret is true */}
       {goingHome && showCenterPanel && !secret && (
@@ -1894,7 +2049,7 @@ function SummonersRift() {
               cursor: 'pointer',
               transition: 'all 0.3s ease',
               boxShadow: '0 0 20px rgba(200, 170, 110, 0.5)',
-              fontFamily: '"Beaufort for LOL", "Times New Roman", serif',
+              fontFamily: 'var(--hex-font-heading)',
               whiteSpace: 'nowrap'
             }}
             onMouseEnter={(e) => {
@@ -1913,8 +2068,9 @@ function SummonersRift() {
         </div>
       )}
 
-      {/* Layout editor pill and panel (local only, open by default) */}
-      {!subView && <LayoutEditorUI />}
+      {/* Layout editor pill and panel (open by default, once the profile is closed) */}
+      {/* Last of all: its button would otherwise sit alone over the loading screen */}
+      {!subView && drawn && <LayoutEditorUI fold={profileUp} onEditing={setEditorOpen} />}
 
       {/* Quick button to bring the profile back after it has been closed. Not while the camera is on its way
           home: the profile itself comes when it is there */}
@@ -1927,12 +2083,12 @@ function SummonersRift() {
             bottom: '20px',
             left: '50%',
             transform: 'translateX(-50%)',
-            zIndex: 4000,
+            zIndex: 900, // under any panel that is dragged over it
             padding: '8px 18px',
             background: 'linear-gradient(135deg, rgba(1, 10, 19, 0.95) 0%, rgba(0, 20, 40, 0.9) 100%)',
             border: '1px solid #C8AA6E',
             color: '#C8AA6E',
-            fontFamily: '"Beaufort for LOL", "Times New Roman", serif',
+            fontFamily: 'var(--hex-font-heading)',
             letterSpacing: '2px',
             textTransform: 'uppercase',
             fontSize: '13px',
@@ -1948,22 +2104,25 @@ function SummonersRift() {
       {secret && ((goingHome && showCenterPanel) || profileOpen) && (
         <div className="hud-box" style={{
           position: 'fixed',
-          // Docked to the bottom of the screen, centred
+          // Docked to the bottom of the screen, centred, or right of the boxes on the left where a narrower
+          // window has no room for that
           bottom: '20px',
-          left: '50%',
+          left: mobile ? '50%' : `max(50%, calc(290px + ${PROFILE_WIDTH} / 2))`,
           transform: 'translateX(-50%)',
           maxHeight: 'calc(100vh - 110px)',
           overflowY: 'auto',
           zIndex: 4000,
-          padding: mobile ? `${hudPad(30)} ${hudPad(20)}` : `${hudPad(60)} ${hudPad(80)}`,
+          // Less above and below in a low window, so that it ends under the Position box
+          padding: mobile ? `${hudPad(30)} ${hudPad(20)}` : `calc(clamp(24px, 35vh - 184px, 60px) * var(--hud-scale, 1)) ${hudPad(80)}`,
           textAlign: 'center',
+          fontFamily: 'var(--hex-font-heading)',
           // A fluid starting width. PanelChrome replaces it with the dragged size, if any.
-          width: mobile ? 'calc(100vw - 24px)' : 'min(700px, calc(100vw - 24px))',
+          width: mobile ? 'calc(100vw - 24px)' : PROFILE_WIDTH,
           opacity: 0,
           // Only the fade-in: the border, glow and corners are the shared box look
           animation: 'fadeInBottom 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards',
         }} data-hud-draw="Profile" data-hud-always>
-          <PanelChrome id="profile" label="Profile" resizable noButton minWidth={280} minHeight={180} />
+          <PanelChrome id="profile" label="Profile" resizable noButton minWidth={340} minHeight={250} />
           {/* Close Button - Top Right */}
           <button
             onClick={(e) => leavePanel(e.currentTarget.closest<HTMLElement>('.hud-box'), handleStartExploring)}
@@ -2108,7 +2267,7 @@ function SummonersRift() {
               cursor: 'pointer',
               transition: 'all 0.3s ease',
               boxShadow: '0 0 20px rgba(200, 170, 110, 0.5)',
-              fontFamily: '"Beaufort for LOL", "Times New Roman", serif',
+              fontFamily: 'var(--hex-font-heading)',
               marginTop: mobile ? '5px' : '10px',
               whiteSpace: 'nowrap'
             }}
@@ -2131,17 +2290,18 @@ function SummonersRift() {
       {/* Controls Info - Hidden when going home or on mobile */}
       {!mobile && !subView && (
       <div className="controls-info hud-box" data-hud-draw="Controls" data-hud-always>
-        <PanelChrome id="controls-below" label="Controls" resizable fillText minWidth={110} minHeight={60} />
+        <PanelChrome id="controls-below" label="Controls" resizable fillText minWidth={170} minHeight={230} />
         <h3 data-hud-type>Controls</h3>
         <ul data-hud-draw="Keys" data-hud-always>
-            <li data-hud-fade><strong>C:</strong> Auto camera</li>
+            <li data-hud-fade><strong>C:</strong> Auto camera <AutoCameraState /></li>
             <li data-hud-fade><strong>W A S D:</strong> Move</li>
             <li data-hud-fade><strong>Q E:</strong> Down / up</li>
-            <li data-hud-fade><strong>Space:</strong> Up</li>
-            <li data-hud-fade><strong>Ctrl:</strong> Down</li>
+            <li data-hud-fade><strong>Shift:</strong> Faster</li>
             <li data-hud-fade><strong>Left drag:</strong> Look</li>
           <li data-hud-fade><strong>Right drag:</strong> Pan</li>
           <li data-hud-fade><strong>Scroll:</strong> Zoom</li>
+          <li data-hud-fade><strong>Double click:</strong> Fly there</li>
+          <li data-hud-fade><strong>R:</strong> Back to the start</li>
         </ul>
       </div>
       )}
@@ -2181,16 +2341,16 @@ function SummonersRift() {
   )
 }
 
-// Enhanced loading screen with progress
-function LoadingScreen({ done }: { done: boolean }) {
-  // Most of the bar is the map's file arriving, by its bytes. The rest is the map being unpacked, for
-  // which drei's progress (loaded items over known items) is the only measure: more items are
-  // discovered while loading, so that number can start high and fall back. The bar shows the highest
-  // value reached so far, eased toward it, and only reads 100 once the scene is ready (this screen
-  // then fades away).
-  const { progress: raw } = useProgress()
-  const rawRef = useRef(raw)
-  rawRef.current = raw
+// On or off, beside the auto camera's key
+function AutoCameraState() {
+  const on = useCameraAuto()
+  return <span className={`controls-info__state${on ? ' controls-info__state--on' : ''}`}>{on ? 'on' : 'off'}</span>
+}
+
+// The loading screen: dark until the map is up, then clear, with only the bar left at the bottom. The bar
+// counts the map and its models (see loading.ts), is eased towards what has arrived, never goes back, and reads 100 only
+// once the camera may set off.
+function LoadingScreen({ clear, done }: { clear: boolean; done: boolean }) {
   const best = useRef(0)
   if (done) best.current = 100
   const [progress, setProgress] = useState(0)
@@ -2200,8 +2360,7 @@ function LoadingScreen({ done }: { done: boolean }) {
     const tick = (t: number) => {
       const k = 1 - Math.exp(-((t - last) / 1000) * 7.5)
       last = t
-      const now = mapFraction < 1 ? mapFraction * 90 : 90 + Math.min(rawRef.current, 100) * 0.09
-      best.current = Math.max(best.current, Math.min(now, 99))
+      best.current = Math.max(best.current, Math.min(loadedFraction() * 100, 99))
       setProgress((p) => (best.current - p < 0.05 ? best.current : p + (best.current - p) * k))
       frame = requestAnimationFrame(tick)
     }
@@ -2209,7 +2368,7 @@ function LoadingScreen({ done }: { done: boolean }) {
     return () => cancelAnimationFrame(frame)
   }, [])
 
-  return <Loader label="Loading Summoner's Rift" progress={progress} done={done} />
+  return <Loader label="Loading Summoner's Rift" progress={progress} clear={clear} done={done} />
 }
 
 // Loading indicator for Suspense

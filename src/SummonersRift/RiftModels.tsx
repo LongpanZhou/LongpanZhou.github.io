@@ -8,13 +8,15 @@ import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { BLUE, GOLD, GROUND_Y, LANES, NEXUS_AT, NEXUS_TURRET_SPOTS, RED, TOWER_SPOTS, place } from './riftLayout'
 import type { Fraction, Team } from './riftLayout'
 import { describeLocalModel, downloadModel, fetchLocalModels, isBundled } from './localModels'
-import { clipControls, hasStates, isEpicModel, isRevealed, joinGroup, kindsOf, leaveGroup, movedParts, onClipsChange, onRevealed, planClips, registerClips, sameClip, showOfKind, showParts, timeScaleFor, unregisterClips } from './monsterClips'
+import { clipControls, fadeInStanding, hasStates, isEpicModel, isRevealed, joinGroup, kindsOf, leaveGroup, movedParts, onClipsChange, onRevealed, planClips, registerClips, sameClip, showOfKind, showParts, timeScaleFor, unregisterClips } from './monsterClips'
 import type { ClipControl, GroupMember } from './monsterClips'
 import { DEFAULT_ADDED, DEFAULT_DELETED, DEFAULT_LOCKED, DEFAULT_NAMES, DEFAULT_OVERRIDES, DEFAULT_PATHS, DEFAULT_TYPE_SCALES, LAYOUT_VERSION } from './riftLayoutDefault'
 import { BAKED_POSES } from './riftPoses'
 import { EDITOR_ENABLED, editState, editorStore, loadAdded, loadOpenToolbars, loadDeleted, loadLocked, loadNames, dropStaleLayout, loadOverrides, loadPaths, loadTypeScales, saveAdded, saveOpenToolbars, saveDeleted, saveLocked, saveNames, saveOverrides, savePaths, saveTypeScales } from './riftEdit'
 import type { AddedEntry, InventoryTile, PathPoints, Pose } from './riftEdit'
 import ModelBoundary from './ModelBoundary'
+import { expectStructures, isStructure, onBuildTurn, prepareBuild, structureFailed } from './buildWave'
+import { expectModels, modelPlaced } from './loading'
 import { useModelSleep, useSleepyAnimations, viewRadius } from './modelSleep'
 import './RiftLock.css'
 
@@ -502,15 +504,17 @@ function fittedInstance(url: string, source: THREE.Object3D, height: number, tin
 
 // Hides a model until the graphics card has its shaders ready, which it prepares in the background. Drawn
 // at once, the first model of each kind would hold up the page until they are done.
-function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE.Object3D) {
+function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE.Object3D, entityId?: string) {
   const { gl, camera, scene } = useThree()
   useLayoutEffect(() => {
     const object = group.current
     if (!object) return
     let waiting = true
     const show = () => {
-      if (waiting) object.visible = true
+      if (!waiting) return
       waiting = false
+      object.visible = true
+      if (entityId) modelPlaced(entityId)
     }
     object.visible = false
     gl.compileAsync(model, camera, scene).then(show, show)
@@ -519,7 +523,7 @@ function useShadersFirst(group: { current: THREE.Object3D | null }, model: THREE
       show()
       window.clearTimeout(timer)
     }
-  }, [group, model, gl, camera, scene])
+  }, [group, model, gl, camera, scene, entityId])
 }
 
 // A static League model, fitted to `height` and tinted when a team colour is given.
@@ -528,7 +532,7 @@ function FittedModel({ url, height, tint, entityId }: { url: string; height: num
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height, tint), [url, gltf, height, tint])
   const group = useRef<THREE.Group>(null)
   useModelSleep(group, height) // out of view, its bones are left alone
-  useShadersFirst(group, scene)
+  useShadersFirst(group, scene, entityId)
   const pop = usePop(group, true) // it grows in when the site has loaded
   useEffect(() => {
     if (!entityId) return
@@ -605,8 +609,9 @@ function MonsterModel({
   const gltf = useGLTF(url)
   const root = useRef<THREE.Group>(null)
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height), [url, gltf, height])
-  const { awake, step } = useModelSleep(root, height) // out of view, it neither animates nor updates its bones
-  useShadersFirst(root, scene)
+  const structure = isStructure(url)
+  const { awake, step, waited } = useModelSleep(root, height, structure) // out of view, it neither animates nor updates its bones
+  useShadersFirst(root, scene, structure ? undefined : entityId) // a structure counts once it is built
   const { actions, mixer } = useSleepyAnimations(gltf.animations, root, awake, step)
   const plan = useMemo(() => planClips(gltf.animations.map((a) => a.name), clip), [gltf.animations, clip])
   const epic = useMemo(() => isEpicModel(url), [url])
@@ -617,6 +622,11 @@ function MonsterModel({
   const atRef = useRef(at)
   atRef.current = at
   const refreshBase = useRef<() => void>(() => {})
+  const fading = useRef<(ReturnType<typeof fadeInStanding> & { then: () => void }) | null>(null)
+  useFrame((_, dt) => {
+    const fade = fading.current
+    if (fade && !fade.step(Math.min(dt, 0.1))) fade.then() // which ends it
+  })
 
   // What a model does: it spawns once when the site has loaded, then stands (or runs, on a route). Now and
   // then the group it stands with (a camp, the turrets round a nexus) plays a move together, each member its
@@ -642,16 +652,27 @@ function MonsterModel({
       action.clampWhenFinished = once
       // The quick clips are slowed down so they can be seen, and the very long ones sped up
       action.timeScale = once ? timeScaleFor(action.getClip().duration) : 1
-      action.fadeIn(0.2).play()
-      if (current && current !== action) current.fadeOut(0.25)
+      // From one clip into the next, except for the first one, which has nothing to come from but the model's
+      // rest pose, and for buildings, whose clips move different meshes: a blend would show their broken
+      // pieces whole for a moment
+      if (current && !stateful) {
+        action.fadeIn(0.2)
+        if (current !== action) current.fadeOut(0.25)
+      } else if (current && current !== action) current.stop()
+      action.play()
       current = action
+      // Stopping a clip puts the bones back to rest: the next one's first pose at once, or that is seen for a frame
+      if (stateful) mixer.update(0)
     }
     // The meshes that show: the standing ones, or the ones a clip moves (a tower's Respawn moves its broken
     // pieces, a nexus's Death its destroyed mesh)
+    let inPieces = false // the broken meshes show
     const showFor = (action: THREE.AnimationAction | null) => {
       if (!stateful) return
+      fading.current?.end()
+      fading.current = null
       const clipOf = action?.getClip()
-      showParts(scene, clipOf ? movedParts(gltf.scene, clipOf, `${url}|${clipOf.name}`) : null)
+      inPieces = showParts(scene, clipOf ? movedParts(gltf.scene, clipOf, `${url}|${clipOf.name}`) : null)
     }
     const toBase = () => {
       busy = false
@@ -668,7 +689,11 @@ function MonsterModel({
       return true
     }
     const onFinished = (e: { action: THREE.AnimationAction }) => {
-      if (e.action === current && busy && !control.dead) toBase()
+      if (e.action !== current || !busy || control.dead) return
+      if (inPieces) {
+        const fade = fadeInStanding(scene)
+        fading.current = { ...fade, then: toBase }
+      } else toBase()
     }
     const control: ClipControl = {
       names: gltf.animations.map((a) => a.name),
@@ -713,12 +738,19 @@ function MonsterModel({
     if (!spawned) toBase()
     let stopWaiting = () => {}
     const spawning = plan.spawn ? actions[plan.spawn] : null
-    if (spawned && spawning && !isRevealed()) {
+    if (spawned && spawning) {
       spawning.paused = true
-      stopWaiting = onRevealed(() => {
+      const build = () => {
+        waited.current = 0 // the time it stood waiting is not part of the clip
         spawning.paused = false
-      })
+      }
+      // The towers and nexuses are built in turn, from both bases towards the middle
+      if (structure && entityId) {
+        prepareBuild(spawning)
+        stopWaiting = onBuildTurn(entityId, build)
+      } else stopWaiting = onRevealed(build)
     }
+    mixer.update(0) // in its first pose before it is first drawn
     if (entityId) registerClips(entityId, control)
 
     // The group moves
@@ -747,6 +779,8 @@ function MonsterModel({
     return () => {
       timers.forEach((id) => window.clearTimeout(id))
       stopWaiting()
+      fading.current?.end()
+      fading.current = null
       mixer.removeEventListener('finished', onFinished as never)
       if (entityId) {
         unregisterClips(entityId, control)
@@ -754,7 +788,7 @@ function MonsterModel({
       }
       current?.fadeOut(0.25)
     }
-  }, [actions, mixer, plan, epic, entityId, gltf.animations, scene, stateful, pop, url, gltf.scene])
+  }, [actions, mixer, plan, epic, entityId, gltf.animations, scene, stateful, pop, url, gltf.scene, structure, waited])
 
   // A route starts or ends: stand or run
   useEffect(() => {
@@ -1290,7 +1324,10 @@ function Placed({ item, pose }: { item: Item; pose: Pose }) {
             }
       }
     >
-      <ModelBoundary name={edit.names[item.id] || item.name}>
+      <ModelBoundary name={edit.names[item.id] || item.name} onFail={() => {
+          structureFailed(item.id)
+          modelPlaced(item.id)
+        }}>
         <Suspense fallback={null}>{body}</Suspense>
       </ModelBoundary>
       {/* The box stands on a point above the head, so it grows upward however tall it gets (folded, with the
@@ -1432,36 +1469,6 @@ function RouteLine({ points, y, active }: { points: PathPoints; y: number; activ
 const modelUrl = (item: Item) =>
   item.monster ? `${M}${item.monster.file}` : item.url ?? (item.kind === 'nexus' ? NEXUS_MODEL : TURRET)
 
-/**
- * Downloads the files of the models on the map without opening them, so the browser has them when they are
- * put on it. Opening them is what takes the computer's time; downloading does not.
- */
-export async function downloadModels() {
-  const gone = new Set(loadDeleted(DEFAULT_DELETED))
-  const items = [...ITEMS.filter((i) => !gone.has(i.id)), ...loadAdded(DEFAULT_ADDED).map(itemFromEntry)]
-  const urls = new Set(items.filter((i): i is Item => i !== null).map(modelUrl))
-  const parts = new Set<string>()
-  await Promise.all(
-    [...urls].map(async (url) => {
-      try {
-        const file = await (await fetch(url)).arrayBuffer()
-        // Some models keep data they have in common in files of its own (scripts/share-model-parts.mjs),
-        // named in the list at the start of the model. Those lists are short.
-        const length = new DataView(file).getUint32(12, true)
-        if (length > 400_000) return
-        const { buffers = [] } = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 20, length))) as { buffers?: { uri?: string }[] }
-        for (const { uri } of buffers) {
-          if (!uri || uri.startsWith('data:') || parts.has(uri)) continue
-          parts.add(uri)
-          await (await fetch(new URL(uri, new URL(url, window.location.href)))).arrayBuffer()
-        }
-      } catch {
-        // The loader asks for it again, and reports it if it is really missing
-      }
-    }),
-  )
-}
-
 // The models are put on the map a few at a time: sixty at once, each with its floating box, is a stall
 const FIRST_MODELS = 6
 const MORE_MODELS = 4
@@ -1480,8 +1487,9 @@ function useGradually(total: number) {
 }
 
 // hideTags turns the floating tags over the models (and the editing that goes with them) off for
-// as long as it is set, without touching the saved setting, so it comes back as it was.
-export default function RiftModels({ hideTags = false }: { hideTags?: boolean }) {
+// as long as it is set, without touching the saved setting, so it comes back as it was. hideBoxes takes away
+// the same tags, but a model can still be clicked for its name.
+export default function RiftModels({ hideTags = false, hideBoxes = false }: { hideTags?: boolean; hideBoxes?: boolean }) {
   const [lock, setLock] = useState<LockInfo | null>(null)
   // A name label that was locked onto an entity goes when the arXiv view comes
   useEffect(() => {
@@ -1500,7 +1508,8 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
   })
   // The editor is active while its panel is open or the floating boxes are shown, so models can be
   // picked and dragged even with the panel folded away. Hiding both gives the normal view again.
-  const editing = EDITOR_ENABLED && !hideTags && (panelOpen || boxes)
+  const showBoxes = boxes && !hideTags && !hideBoxes
+  const editing = EDITOR_ENABLED && !hideTags && !hideBoxes && (panelOpen || boxes)
   const [typeScales, setTypeScales] = useState<Record<string, number>>(() => ({ ...PIT_TYPE_SCALES, ...loadTypeScales(DEFAULT_SCALES) }))
   const [names, setNames] = useState<Record<string, string>>(() => loadNames(DEFAULT_NAMES))
   const [added, setAdded] = useState<AddedEntry[]>(() => loadAdded(DEFAULT_ADDED))
@@ -1567,9 +1576,25 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
     return [...ITEMS.filter((i) => !gone.has(i.id)), ...custom]
   }, [added, deleted, localTiles])
 
-  const shown = useGradually(items.length)
-
   const poseOf = useCallback((item: Item): Pose => overrides[item.id] ?? item.pose, [overrides])
+
+  // The towers and nexuses come first: they are all needed before the first of them is built
+  const inOrder = useMemo(() => {
+    const first = (item: Item) => !!item.url && isStructure(item.url)
+    return [...items.filter(first), ...items.filter((item) => !first(item))]
+  }, [items])
+  const shown = useGradually(items.length)
+  useEffect(
+    () =>
+      expectStructures(
+        items
+          .filter((item) => item.kind === 'model' && item.url && isStructure(item.url))
+          .map((item) => ({ id: item.id, x: poseOf(item).x, z: poseOf(item).z })),
+      ),
+    [items, poseOf],
+  )
+  useEffect(() => expectModels(items.map((item) => ({ id: item.id, url: modelUrl(item) }))), [items])
+
   const selectedItem = useMemo(() => items.find((i) => i.id === selected) ?? null, [items, selected])
 
   // Ground point under the pointer: the ray from the camera meets the plane y = GROUND_Y.
@@ -1779,6 +1804,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
         return { ...prev, [id]: [...list.slice(0, start), ...simplify(list.slice(start), ROUTE_TOLERANCE)] }
       })
     }
+    editState.drawing = true
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
@@ -1794,6 +1820,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
     window.addEventListener('pointerup', onUp)
     window.addEventListener('keydown', onKey)
     return () => {
+      editState.drawing = false
       window.removeEventListener('pointerdown', onDown, true)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
@@ -1918,8 +1945,8 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
   }, [])
 
   const editValue = useMemo<EditContextValue>(
-    () => ({ interactive: !hideTags, version: toolbarVersion, editing, boxes: boxes && !hideTags, selected, beginDrag, adjust: adjustItem, reset: resetItem, select: setSelected, typeScales, names, rename: renameItem, finishRename, remove: removeItem, locked: lockedSet, toggleLock, duplicate: duplicateItem, paths, drawingPath, startPath, endPath: () => setDrawingPath(null), undoPath, clearPath }),
-    [toolbarVersion, editing, boxes, hideTags, selected, beginDrag, adjustItem, resetItem, typeScales, names, renameItem, finishRename, removeItem, lockedSet, toggleLock, duplicateItem, paths, drawingPath, startPath, undoPath, clearPath],
+    () => ({ interactive: !hideTags, version: toolbarVersion, editing, boxes: showBoxes, selected, beginDrag, adjust: adjustItem, reset: resetItem, select: setSelected, typeScales, names, rename: renameItem, finishRename, remove: removeItem, locked: lockedSet, toggleLock, duplicate: duplicateItem, paths, drawingPath, startPath, endPath: () => setDrawingPath(null), undoPath, clearPath }),
+    [toolbarVersion, editing, showBoxes, hideTags, selected, beginDrag, adjustItem, resetItem, typeScales, names, renameItem, finishRename, removeItem, lockedSet, toggleLock, duplicateItem, paths, drawingPath, startPath, undoPath, clearPath],
   )
 
   // The editor's pill and panel live in the page (LayoutEditorUI), outside this canvas. Publish
@@ -2002,7 +2029,7 @@ export default function RiftModels({ hideTags = false }: { hideTags?: boolean })
     <LockContext.Provider value={setLock}>
       <EditContext.Provider value={editValue}>
         <group>
-          {items.slice(0, shown).map((item) => (
+          {inOrder.slice(0, shown).map((item) => (
             <Placed key={item.id} item={item} pose={poseOf(item)} />
           ))}
           {EDITOR_ENABLED && <DropMarker />}

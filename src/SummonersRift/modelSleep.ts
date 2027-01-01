@@ -10,6 +10,9 @@ import * as THREE from 'three'
 // A sleeping model keeps the pose it had, and carries on from there when it comes back into view. One
 // that is waiting to play its spawn clip plays it when it is first seen.
 //
+// The towers and nexuses keep time (`keepTime`): what they missed out of view is made up at once when they
+// are seen again, so the two sides of the map stay in step.
+//
 // A model that is in view but far away is only a few pixels tall. It is animated thirty times a second
 // instead of on every frame, with the time it skipped handed to it in one step, so it moves at the same
 // speed.
@@ -29,9 +32,9 @@ let frustumFrame = -1
 
 // `root` is the group that holds the model. Its parent places it on the map and is always kept up to
 // date, so the model's position is read from there. `height` is the model's height in the parent's
-// units. Returns two refs: whether the model is awake this frame, and how much time its animation
-// should advance by if it is.
-export function useModelSleep(root: { current: THREE.Object3D | null }, height: number) {
+// units. Returns three refs: whether the model is awake this frame, how much time its animation should
+// advance by if it is, and the time that has gathered since it last did.
+export function useModelSleep(root: { current: THREE.Object3D | null }, height: number, keepTime = false) {
   const awake = useRef(true)
   const step = useRef(0)
   const waited = useRef(0)
@@ -65,7 +68,7 @@ export function useModelSleep(root: { current: THREE.Object3D | null }, height: 
     sphere.radius = viewRadius(height) * scale
     if (!frustum.intersectsSphere(sphere)) {
       awake.current = false
-      waited.current = 0
+      waited.current = keepTime ? waited.current + delta : 0
       return
     }
     waited.current += delta
@@ -78,7 +81,7 @@ export function useModelSleep(root: { current: THREE.Object3D | null }, height: 
     waited.current = 0
   })
 
-  return { awake, step }
+  return { awake, step, waited }
 }
 
 // drei's useAnimations, with one difference: the mixer only runs while the model is awake.

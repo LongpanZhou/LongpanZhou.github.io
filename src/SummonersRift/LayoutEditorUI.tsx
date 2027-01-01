@@ -74,8 +74,30 @@ function Preview({ url, tint, thumb }: { url: string; tint?: string; thumb?: str
 // this lives outside the component: the demo never plays a second time.
 let hintPlayed = false
 
-export default function LayoutEditorUI() {
+// `fold`: the profile is on screen, or about to be. The two would cover each other, so until it is closed the
+// editor is its small pill, unless the visitor opens it by hand.
+// `onEditing` is told whether the floating boxes may show: with the full editor, or when they were switched on
+// from the pill.
+export default function LayoutEditorUI({ fold, onEditing }: { fold: boolean; onEditing: (editing: boolean) => void }) {
   const snap = useSyncExternalStore(editorStore.subscribe, editorStore.getSnapshot)
+  const [openAnyway, setOpenAnyway] = useState(false)
+  const [lastFold, setLastFold] = useState(fold)
+  if (lastFold !== fold) {
+    setLastFold(fold)
+    setOpenAnyway(false)
+  }
+  const open = snap.panelOpen && (!fold || openAnyway)
+  const [boxesAlone, setBoxesAlone] = useState(false) // the floating boxes without the full editor
+  useEffect(() => onEditing(open || boxesAlone), [open, boxesAlone, onEditing])
+  const alone = boxesAlone && snap.boxes
+  const toggleAlone = () => {
+    setBoxesAlone(!alone)
+    if (!alone && !snap.boxes) editorStore.actions.toggleBoxes()
+  }
+  const expand = () => {
+    setOpenAnyway(true)
+    if (!snap.panelOpen) editorStore.actions.toggle()
+  }
   const area = useRef<HTMLTextAreaElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -117,7 +139,7 @@ export default function LayoutEditorUI() {
   // panel, not part of its scrolling content, so it stays visible however far the panel scrolls.
   // It is hidden once the panel has been resized.
   useEffect(() => {
-    if (!snap.panelOpen || hintDone || !pageReady) return
+    if (!open || hintDone || !pageReady) return
     let frame = 0
     const place = () => {
       const el = panel.current
@@ -141,12 +163,12 @@ export default function LayoutEditorUI() {
       cancelAnimationFrame(frame)
       window.removeEventListener('rift-panel-demo-frame', place)
     }
-  }, [snap.panelOpen, hintDone, pageReady])
+  }, [open, hintDone, pageReady])
 
   // Once per page load the panel really resizes (PanelChrome does it) while the agent cursor
   // rides its corner, then everything goes back and the hint retires.
   useEffect(() => {
-    if (!snap.panelOpen || hintDone || !pageReady) return
+    if (!open || hintDone || !pageReady) return
     const start = window.setTimeout(() => {
       const el = panel.current
       if (el && !el.dataset.resized) {
@@ -161,7 +183,7 @@ export default function LayoutEditorUI() {
       window.clearTimeout(start)
       window.clearTimeout(end)
     }
-  }, [snap.panelOpen, hintDone, pageReady])
+  }, [open, hintDone, pageReady])
   if (!EDITOR_ENABLED || !snap.ready) return null
 
   const button: CSSProperties = {
@@ -241,7 +263,7 @@ export default function LayoutEditorUI() {
     window.addEventListener('pointercancel', stop)
   }
 
-  if (!snap.panelOpen) {
+  if (!open) {
     return (
       <DragBox
         id="edit-pill-right"
@@ -266,6 +288,7 @@ export default function LayoutEditorUI() {
           color: '#c8aa6e',
           font: '10px Consolas, ui-monospace, monospace',
           letterSpacing: '1px',
+          animation: 'hud-fade-in 0.35s ease-out backwards',
         }}
       >
         <span>Editor</span>
@@ -281,11 +304,11 @@ export default function LayoutEditorUI() {
             font: 'inherit',
             cursor: 'pointer',
           }}
-            onClick={editorStore.actions.toggleBoxes}
-            title={snap.boxes ? 'Hide the floating boxes over the models' : 'Show the floating boxes over the models'}
-            aria-label={snap.boxes ? 'Hide the floating boxes' : 'Show the floating boxes'}
+            onClick={toggleAlone}
+            title={alone ? 'Hide the floating boxes over the models' : 'Show the floating boxes over the models'}
+            aria-label={alone ? 'Hide the floating boxes' : 'Show the floating boxes'}
           >
-            {snap.boxes ? '◉' : '○'}
+            {alone ? '◉' : '○'}
           </button>
           <button
             type="button"
@@ -298,7 +321,7 @@ export default function LayoutEditorUI() {
             font: 'inherit',
             cursor: 'pointer',
           }}
-            onClick={editorStore.actions.toggle}
+            onClick={expand}
             aria-label="Expand the editor"
           >
             ▢
@@ -329,8 +352,9 @@ export default function LayoutEditorUI() {
         position: 'fixed',
         top: 70,
         right: 12,
-        width: 'min(820px, calc(100vw - 24px))',
-        maxHeight: 'calc(100vh - 90px)',
+        // Beside the Position box and above the Profile button
+        width: 'clamp(460px, calc(100vw - 375px), 820px)',
+        maxHeight: 'calc(100vh - 140px)',
         padding: 14,
         fontSize: 12,
         zIndex: 1000,

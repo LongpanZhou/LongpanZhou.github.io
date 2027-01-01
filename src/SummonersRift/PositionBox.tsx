@@ -19,10 +19,11 @@ export default function PositionBox() {
     <div
       style={{
         position: 'fixed',
+        boxSizing: 'border-box',
         top: '100px',
         left: '20px',
         zIndex: 1000,
-        background: 'rgba(0, 0, 0, 0.7)',
+        background: 'rgba(1, 10, 19, 0.92)', // the same dark blue as the other boxes
         padding: 'calc(15px * var(--hud-scale, 1)) calc(20px * var(--hud-scale, 1))',
         borderRadius: '8px',
         color: 'white',
@@ -38,7 +39,7 @@ export default function PositionBox() {
       data-hud-always
       data-hud-fade
     >
-      <PanelChrome id="position" label="Position" resizable fillText minWidth={110} minHeight={34} />
+      <PanelChrome id="position" label="Position" resizable fillText minWidth={230} minHeight={48} />
       <Line
         text={`Position: (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`}
         widest="Position: (-000.0, -000.0, -000.0)"

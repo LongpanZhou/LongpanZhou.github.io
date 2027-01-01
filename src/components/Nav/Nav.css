@@ -11,7 +11,7 @@
   padding: 0 24px;
   border-bottom: 1px solid rgba(200, 170, 110, 0.3);
   transition: background 0.3s ease;
-  font-family: "Beaufort for LOL", "Times New Roman", serif;
+  font-family: var(--hex-font-heading);
 }
 
 /* Scan line riding the bottom border, looping left to right */
@@ -358,7 +358,7 @@
   text-transform: uppercase;
   letter-spacing: 3px;
   padding: 12px 32px;
-  font-family: "Beaufort for LOL", "Times New Roman", serif;
+  font-family: var(--hex-font-heading);
   border: 1px solid transparent;
   transition: all 0.3s ease;
 }

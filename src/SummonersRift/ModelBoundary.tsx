@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
  * download), so that one entity goes missing instead of the whole page going blank. The entity keeps its
  * place and its editor box, so it can still be deleted.
  */
-export default class ModelBoundary extends Component<{ name: string; children: ReactNode }, { failed: boolean }> {
+export default class ModelBoundary extends Component<{ name: string; onFail?: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
 
   static getDerivedStateFromError() {
@@ -15,6 +15,7 @@ export default class ModelBoundary extends Component<{ name: string; children: R
 
   componentDidCatch(error: unknown) {
     console.warn(`The model of "${this.props.name}" could not be shown:`, error instanceof Error ? error.message : error)
+    this.props.onFail?.()
   }
 
   render() {

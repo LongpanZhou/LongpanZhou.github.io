@@ -2,7 +2,7 @@
 
 // True while a model is being dragged. The camera controller reads it so it does not
 // re-enable the orbit controls in the middle of a drag.
-export const editState = { dragging: false }
+export const editState = { dragging: false, drawing: false } // a model is being dragged; a route is being drawn
 
 // Where an item stands and which way it faces. yaw is the group's rotation about the
 // vertical axis, in radians.

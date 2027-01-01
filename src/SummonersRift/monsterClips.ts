@@ -134,18 +134,55 @@ function meshesOf(root: THREE.Object3D): THREE.Mesh[] {
 /** The model has states: some of its meshes are for when it is destroyed. */
 export const hasStates = (root: THREE.Object3D) => meshesOf(root).some((m) => DESTROYED_PART.test(materialName(m)))
 
+const isStanding = (name: string) => !DESTROYED_PART.test(name) && !UPGRADE_PART.test(name)
+
 /** Shows the standing state (moved = null), or the meshes a clip moves when those are the destroyed ones.
- *  Models without states are left as they are. */
-export function showParts(root: THREE.Object3D, moved: Set<string> | null) {
+ *  Models without states are left as they are. Returns whether the destroyed ones show. */
+export function showParts(root: THREE.Object3D, moved: Set<string> | null): boolean {
   const meshes = meshesOf(root)
-  if (!meshes.some((m) => DESTROYED_PART.test(materialName(m)))) return
+  if (!meshes.some((m) => DESTROYED_PART.test(materialName(m)))) return false
   // Only a clip that moves the destroyed state's meshes (broken, rubble, destroyed) brings them in; one that
   // moves the standing ones (an attack, say) leaves the standing state showing
   const useMoved = !!moved && [...moved].some((n) => DESTROYED_PART.test(n))
   for (const mesh of meshes) {
     const name = materialName(mesh)
-    mesh.visible = useMoved ? moved!.has(name) : !DESTROYED_PART.test(name) && !UPGRADE_PART.test(name)
+    mesh.visible = useMoved ? moved!.has(name) : isStanding(name)
   }
+  return useMoved
+}
+
+/**
+ * The broken pieces never quite make up the whole building: put back together they still have gaps. So the
+ * standing one fades in over them instead of taking their place from one frame to the next. Returns what to
+ * call on every frame, which says whether it is still going, and what ends it at once.
+ */
+const FADE_S = 0.6
+export function fadeInStanding(root: THREE.Object3D) {
+  const faded = meshesOf(root)
+    .filter((mesh) => isStanding(materialName(mesh)) && !Array.isArray(mesh.material))
+    .map((mesh) => {
+      const own = mesh.material as THREE.Material
+      const copy = own.clone() // the material is shared with every other building of its kind
+      copy.alphaHash = true // a fine grain that fills in, so nothing has to be sorted by distance
+      copy.opacity = 0
+      mesh.material = copy
+      mesh.visible = true
+      return { mesh, own, copy }
+    })
+  let t = 0
+  const end = () => {
+    for (const { mesh, own, copy } of faded) {
+      mesh.material = own
+      copy.dispose()
+    }
+    faded.length = 0
+  }
+  const step = (dt: number) => {
+    t += dt / FADE_S
+    for (const { copy } of faded) copy.opacity = Math.min(1, t)
+    return t < 1
+  }
+  return { step, end }
 }
 
 // Which meshes (by material name) a clip moves. Found by trying it out on a fresh copy of the model at rest:
@@ -196,8 +233,8 @@ export function movedParts(source: THREE.Object3D, clip: THREE.AnimationClip, ke
 }
 
 // ---------------------------------------------------------------------------------------------
-// When the site has loaded. Spawns wait for it, so they are seen: the models are ready while the loading
-// screen is still up.
+// When the map can be seen: the loading screen has turned clear. Spawns wait for it, so they are seen, and
+// the rest of the loading shows the models taking their places.
 
 let revealed = typeof document === 'undefined'
 const revealListeners = new Set<() => void>()
@@ -215,8 +252,8 @@ export function onRevealed(fn: () => void) {
 if (typeof document !== 'undefined') {
   let quiet = 0
   const poll = window.setInterval(() => {
-    // Two quiet looks in a row: no loading screen, no boot sequence
-    quiet = document.querySelector('.loading-overlay, .boot') ? 0 : quiet + 1
+    // Two quiet looks in a row: no loading screen over the map, no boot sequence
+    quiet = document.querySelector('.loading-overlay:not(.loading-overlay--clear), .boot') ? 0 : quiet + 1
     if (quiet >= 2) {
       window.clearInterval(poll)
       window.setTimeout(() => {

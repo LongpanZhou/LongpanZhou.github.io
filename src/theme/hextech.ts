@@ -11,7 +11,7 @@ export const colors = {
 } as const;
 
 export const fonts = {
-  heading: '"Beaufort for LOL", "Times New Roman", serif',
+  heading: 'var(--hex-font-heading)',
   body: '"Alatsi", sans-serif',
   mono: 'monospace',
 } as const;

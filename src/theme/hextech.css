@@ -2,7 +2,7 @@
 :root {
   --hex-dark-blue: #0A1428;
   /* The look of every HUD box (music, controls, profile, projects, READMEs, blog, layout editor):
-     the look the minimized boxes already had. The Position box is the exception and keeps its own.
+     the look the minimized boxes already had.
      The background is flat, with no gradient and no blur, so it looks the same on every box. */
   --hud-panel-bg: rgba(1, 10, 19, 0.92);
   --hud-panel-border: 2px solid #c8aa6e;
@@ -15,7 +15,9 @@
   --hex-dark-bg: #010a13;
   --hex-text-muted: #a09b8c;
 
-  --hex-font-heading: "Beaufort for LOL", "Times New Roman", serif;
+  --hex-font-heading: var(--font-heading, "Times New Roman"), serif;
+  /* The text of the HUD boxes */
+  --hud-font-text: var(--font-text, Helvetica), sans-serif;
   --hex-font-body: "Alatsi", sans-serif;
 
   --hex-gradient-gold: linear-gradient(135deg, #C8AA6E 0%, #A0885A 100%);
@@ -43,6 +45,12 @@
   background: var(--hex-gold);
 }
 
+/* What the keyboard has selected. A mouse click does not show it. */
+:focus-visible {
+  outline: 2px solid #0ac8ff;
+  outline-offset: 2px;
+}
+
 /* The one class every HUD box shares (music, controls, profile, projects, READMEs, blog, layout
    editor), so they cannot drift apart: background, border, corners, glow, text colour and font.
    Each box adds only what is its own (position, size, padding). The Position box does not use it. */
@@ -53,7 +61,8 @@
   border-radius: var(--hud-panel-radius);
   box-shadow: var(--hud-panel-shadow);
   color: #f0e6d2;
-  font-family: "Beaufort for LOL", "Times New Roman", serif;
+  font-family: var(--hud-font-text);
+  font-variant-numeric: lining-nums;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

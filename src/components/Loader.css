@@ -4,14 +4,50 @@
   inset: 0;
   z-index: 1500;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+  transition: opacity 0.6s ease, visibility 0s linear 0.6s;
+}
+
+/* Two backgrounds: the dark one until there is something to see, and a shade at the bottom after that,
+   which keeps the text readable over the map */
+.loading-overlay::before,
+.loading-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transition: opacity 0.9s ease;
+}
+
+.loading-overlay::before {
   background:
     radial-gradient(ellipse at 50% 45%, rgba(10, 200, 255, 0.07) 0%, transparent 55%),
     #010a13;
-  pointer-events: none;
-  transition: opacity 0.6s ease, visibility 0s linear 0.6s;
+}
+
+.loading-overlay::after {
+  top: auto;
+  height: 300px;
+  background: linear-gradient(to top, rgba(1, 10, 19, 0.92) 0%, rgba(1, 10, 19, 0.7) 45%, transparent 100%);
+  opacity: 0;
+}
+
+.loading-overlay--clear::before { opacity: 0; }
+.loading-overlay--clear::after { opacity: 1; }
+
+.loading-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform 0.9s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* From the middle of the screen to just above its bottom edge */
+.loading-overlay--clear .loading-content {
+  transform: translateY(calc(50vh - 50% - 32px));
 }
 
 /* Loaded: the screen dissolves into the scene behind it while the mark opens outwards */
@@ -87,7 +123,7 @@
 .loading-text {
   margin: 0 0 20px;
   color: #c8aa6e;
-  font-family: "Beaufort for LOL", "Times New Roman", serif;
+  font-family: var(--hex-font-heading);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: 3px;
@@ -143,7 +179,8 @@
     animation: none;
   }
 
-  .loading-mark {
+  .loading-mark,
+  .loading-content {
     transition: none;
   }
 

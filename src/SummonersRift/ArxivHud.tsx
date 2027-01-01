@@ -132,7 +132,7 @@ export default function ArxivHud({
             setAddError(null);
           }}
           spellCheck={false}
-          placeholder="Add a paper: arxiv.org/pdf/1706.03762 or just 1706.03762"
+          placeholder="arXiv link or id, e.g. 1706.03762"
           aria-label="PDF address or arXiv id"
         />
         <button type="submit" className="arxiv-bar__btn">Add</button>
