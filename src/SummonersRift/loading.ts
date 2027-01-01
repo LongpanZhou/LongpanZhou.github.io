@@ -25,6 +25,17 @@ const modelsFraction = () => {
 /** How much of everything is here (0 to 1). */
 export const loadedFraction = () => map * WEIGHT.map + textures * WEIGHT.textures + modelsFraction() * WEIGHT.models
 
+/** The same without the map's own file: how much of the textures and models is here. */
+export const restFraction = () =>
+  (textures * WEIGHT.textures + modelsFraction() * WEIGHT.models) / (WEIGHT.textures + WEIGHT.models)
+
+let covered = true
+/** Whether the camera still stands behind the loading screen, so that work may hold up a frame unseen. */
+export const behindLoadingScreen = () => covered
+export const loadingScreenDone = () => {
+  covered = false
+}
+
 /** Whether the map wears its full textures and every model stands on it (one that failed is not waited for). */
 export const everythingLoaded = () => complete
 export function onEverythingLoaded(listener: () => void) {

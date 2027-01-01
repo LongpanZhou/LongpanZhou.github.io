@@ -1,0 +1,96 @@
+/* The notice for slow connections (SlowNotice.tsx): under the menu, in the middle, over the panels */
+.slow-notice {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  z-index: 1400;
+  width: min(400px, calc(100vw - 32px));
+  padding: 16px 20px 18px;
+  transform: translateX(-50%);
+  animation: slow-notice-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.slow-notice p {
+  margin: 0;
+}
+
+.slow-notice .slow-notice__title {
+  margin-bottom: 6px;
+  color: #c8aa6e;
+  font-family: var(--hex-font-heading);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.slow-notice__text {
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.slow-notice__buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.slow-notice__buttons button {
+  padding: 8px 14px;
+  border: 1px solid rgba(200, 170, 110, 0.6);
+  border-radius: 4px;
+  background: transparent;
+  color: #f0e6d2;
+  font: 500 15px var(--hud-font-text);
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.slow-notice__buttons button:hover {
+  border-color: #c8aa6e;
+  background: rgba(200, 170, 110, 0.14);
+}
+
+.slow-notice__buttons .slow-notice__main {
+  border-color: #c8aa6e;
+  background: #c8aa6e;
+  color: #0a1428;
+  font-weight: 700;
+}
+
+.slow-notice__buttons .slow-notice__main:hover {
+  background: #f0e6d2;
+}
+
+.slow-notice__progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.slow-notice__bar {
+  flex: 1;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(200, 170, 110, 0.2);
+}
+
+.slow-notice__bar div {
+  height: 100%;
+  background: linear-gradient(90deg, #c8aa6e 0%, #0ac8ff 100%);
+  transform-origin: 0 50%;
+  transition: transform 0.25s linear;
+}
+
+@keyframes slow-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slow-notice {
+    animation: none;
+  }
+}

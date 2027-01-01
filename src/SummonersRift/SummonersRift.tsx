@@ -13,7 +13,9 @@ import Leetcode from '../profile/icons/leetcode.svg'
 import { isMobile } from '../utils/isMobile'
 import RiftModels from './RiftModels'
 import { sharpenMap } from './mapTextures'
-import { everythingLoaded, loadedFraction, mapArriving, modelArriving, onEverythingLoaded, watchForStall } from './loading'
+import { judgeConnection, useConnection } from './connection'
+import SlowNotice from './SlowNotice'
+import { everythingLoaded, loadedFraction, loadingScreenDone, mapArriving, modelArriving, onEverythingLoaded, watchForStall } from './loading'
 import { createCameraShake } from './cameraShake'
 import PanelChrome, { DragButton } from './PanelChrome'
 import PositionBox from './PositionBox'
@@ -1240,8 +1242,12 @@ function SummonersRiftModel({ onReady, isMobileDevice }: { onReady?: () => void;
   const { scene } = gltf
   const gl = useThree((s) => s.gl)
 
-  // Once the map is up, its full textures are loaded and take the small ones' place
-  useEffect(() => sharpenMap(gltf as unknown as Parameters<typeof sharpenMap>[0], gl), [gltf, gl])
+  // Once the map is up, its full textures are loaded and take the small ones' place, unless the connection is
+  // too slow for them
+  const { verdict } = useConnection()
+  const sharp = verdict === 'go' || verdict === 'asked'
+  useEffect(() => judgeConnection(MAP_URL), [])
+  useEffect(() => (sharp ? sharpenMap(gltf as unknown as Parameters<typeof sharpenMap>[0], gl) : undefined), [gltf, gl, sharp])
 
   // Notify when model is ready
   useEffect(() => {
@@ -1474,10 +1480,16 @@ function SummonersRift() {
   // Home waits for everything: the full textures and every model, and only then the camera flies in. The other
   // views open as soon as the map is there, so a link to a paper does not wait for the dragons.
   const loaded = useSyncExternalStore(onEverythingLoaded, everythingLoaded, () => false)
+  // On a slow connection the textures and models are left out, and nothing waits for them
+  const { verdict } = useConnection()
+  const held = verdict === 'held'
   useEffect(() => {
-    if (mapUp && (loaded || subView)) setIsReady(true)
-  }, [mapUp, loaded, subView])
-  useEffect(() => (mapUp ? watchForStall() : undefined), [mapUp])
+    if (mapUp && (loaded || subView || held)) setIsReady(true)
+  }, [mapUp, loaded, subView, held])
+  useEffect(() => {
+    if (isReady) loadingScreenDone()
+  }, [isReady])
+  useEffect(() => (mapUp && !held ? watchForStall() : undefined), [mapUp, held])
   const view: MapView = projectsView ? 'projects' : blogView ? 'blog' : arxivView ? 'arxiv' : 'home'
   const [showProjects, setShowProjects] = useState(false)
   const [userInteracted, setUserInteracted] = useState(false)
@@ -1940,7 +1952,7 @@ function SummonersRift() {
 
         {/* Towers, nexuses and champions built from real CC0 models. They start to load once the map is up,
             beside its full textures, and each one appears on the map as it arrives. */}
-        {mapUp && (
+        {mapUp && (verdict === 'go' || verdict === 'asked') && (
           <Suspense fallback={null}>
             {/* The floating tags over the models are off in the arXiv view, and back as they were elsewhere */}
             {/* They are for editing, so they only show with the editor (or when switched on from its small pill) */}
@@ -1998,6 +2010,7 @@ function SummonersRift() {
       )}
 
       {/* Loading Overlay with Progress */}
+      {drawn && <SlowNotice />}
       {!loaderGone && <LoadingScreen clear={mapUp} done={isReady} />}
 
       {/* Center Content - Only show button when secret is false, show full panel when secret is true */}

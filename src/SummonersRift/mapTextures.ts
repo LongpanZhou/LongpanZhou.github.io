@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { everythingLoaded, texturesArriving } from './loading'
+import { behindLoadingScreen, texturesArriving } from './loading'
 
 // The map is shown before its textures have arrived at full size. The file the scene loads
 // (rift-lite.glb) holds every texture as a small picture, so it is a quarter of the size and the map
@@ -99,7 +99,7 @@ function sharpen(map: LoadedMap, gl: THREE.WebGLRenderer) {
   // frame (a few while the loading screen is up), into a texture of its own, which takes the small one's place when it is complete.
   const place = () => {
     frame = 0
-    for (let n = everythingLoaded() ? 1 : STRIPS_LOADING; n > 0 && (sending || arrived.length > 0); n--) placeStrip()
+    for (let n = behindLoadingScreen() ? STRIPS_LOADING : 1; n > 0 && (sending || arrived.length > 0); n--) placeStrip()
     if (sending || arrived.length > 0) frame = requestAnimationFrame(place)
   }
   const placeStrip = () => {
