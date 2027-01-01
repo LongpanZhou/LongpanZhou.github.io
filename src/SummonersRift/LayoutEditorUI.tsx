@@ -74,8 +74,21 @@ function Preview({ url, tint, thumb }: { url: string; tint?: string; thumb?: str
 // this lives outside the component: the demo never plays a second time.
 let hintPlayed = false
 
-export default function LayoutEditorUI() {
+// `fold`: the profile is on screen, or about to be. The two would cover each other, so until it is closed the
+// editor is its small pill, unless the visitor opens it by hand.
+export default function LayoutEditorUI({ fold }: { fold: boolean }) {
   const snap = useSyncExternalStore(editorStore.subscribe, editorStore.getSnapshot)
+  const [openAnyway, setOpenAnyway] = useState(false)
+  const [lastFold, setLastFold] = useState(fold)
+  if (lastFold !== fold) {
+    setLastFold(fold)
+    setOpenAnyway(false)
+  }
+  const open = snap.panelOpen && (!fold || openAnyway)
+  const expand = () => {
+    setOpenAnyway(true)
+    if (!snap.panelOpen) editorStore.actions.toggle()
+  }
   const area = useRef<HTMLTextAreaElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -117,7 +130,7 @@ export default function LayoutEditorUI() {
   // panel, not part of its scrolling content, so it stays visible however far the panel scrolls.
   // It is hidden once the panel has been resized.
   useEffect(() => {
-    if (!snap.panelOpen || hintDone || !pageReady) return
+    if (!open || hintDone || !pageReady) return
     let frame = 0
     const place = () => {
       const el = panel.current
@@ -141,12 +154,12 @@ export default function LayoutEditorUI() {
       cancelAnimationFrame(frame)
       window.removeEventListener('rift-panel-demo-frame', place)
     }
-  }, [snap.panelOpen, hintDone, pageReady])
+  }, [open, hintDone, pageReady])
 
   // Once per page load the panel really resizes (PanelChrome does it) while the agent cursor
   // rides its corner, then everything goes back and the hint retires.
   useEffect(() => {
-    if (!snap.panelOpen || hintDone || !pageReady) return
+    if (!open || hintDone || !pageReady) return
     const start = window.setTimeout(() => {
       const el = panel.current
       if (el && !el.dataset.resized) {
@@ -161,7 +174,7 @@ export default function LayoutEditorUI() {
       window.clearTimeout(start)
       window.clearTimeout(end)
     }
-  }, [snap.panelOpen, hintDone, pageReady])
+  }, [open, hintDone, pageReady])
   if (!EDITOR_ENABLED || !snap.ready) return null
 
   const button: CSSProperties = {
@@ -241,7 +254,7 @@ export default function LayoutEditorUI() {
     window.addEventListener('pointercancel', stop)
   }
 
-  if (!snap.panelOpen) {
+  if (!open) {
     return (
       <DragBox
         id="edit-pill-right"
@@ -266,6 +279,7 @@ export default function LayoutEditorUI() {
           color: '#c8aa6e',
           font: '10px Consolas, ui-monospace, monospace',
           letterSpacing: '1px',
+          animation: 'hud-fade-in 0.35s ease-out backwards',
         }}
       >
         <span>Editor</span>
@@ -298,7 +312,7 @@ export default function LayoutEditorUI() {
             font: 'inherit',
             cursor: 'pointer',
           }}
-            onClick={editorStore.actions.toggle}
+            onClick={expand}
             aria-label="Expand the editor"
           >
             ▢

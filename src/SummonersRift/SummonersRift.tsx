@@ -249,6 +249,8 @@ function MusicPlayer({
       left: '20px',
       zIndex: 1000,
       padding: hudPad(12),
+      // In the 3D scene the grip sits on the top edge: the title starts below it
+      ...(music3d ? { paddingTop: '20px' } : {}),
       width: '240px',
       overflow: 'auto'
     }}
@@ -1913,8 +1915,8 @@ function SummonersRift() {
         </div>
       )}
 
-      {/* Layout editor pill and panel (local only, open by default) */}
-      {!subView && <LayoutEditorUI />}
+      {/* Layout editor pill and panel (open by default, once the profile is closed) */}
+      {!subView && <LayoutEditorUI fold={secret && (goingHome || profileOpen)} />}
 
       {/* Quick button to bring the profile back after it has been closed. Not while the camera is on its way
           home: the profile itself comes when it is there */}
@@ -1958,7 +1960,8 @@ function SummonersRift() {
           padding: mobile ? `${hudPad(30)} ${hudPad(20)}` : `${hudPad(60)} ${hudPad(80)}`,
           textAlign: 'center',
           // A fluid starting width. PanelChrome replaces it with the dragged size, if any.
-          width: mobile ? 'calc(100vw - 24px)' : 'min(700px, calc(100vw - 24px))',
+          // In a narrower window it leaves the boxes on the left (270px wide) uncovered, as far as it can.
+          width: mobile ? 'calc(100vw - 24px)' : 'clamp(480px, calc(100vw - 580px), 700px)',
           opacity: 0,
           // Only the fade-in: the border, glow and corners are the shared box look
           animation: 'fadeInBottom 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards',

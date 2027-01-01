@@ -22,7 +22,7 @@ export default function PositionBox() {
         top: '100px',
         left: '20px',
         zIndex: 1000,
-        background: 'rgba(0, 0, 0, 0.7)',
+        background: 'rgba(1, 10, 19, 0.92)', // the same dark blue as the other boxes
         padding: 'calc(15px * var(--hud-scale, 1)) calc(20px * var(--hud-scale, 1))',
         borderRadius: '8px',
         color: 'white',

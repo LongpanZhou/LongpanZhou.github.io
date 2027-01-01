@@ -519,7 +519,7 @@ html.rift-dragging * {
 }
 
 .arxiv-bar__hint {
-  padding: 0 20px 12px;
+  padding: 10px 20px 12px;
   color: rgba(240, 230, 210, 0.55);
   font: 11px Consolas, ui-monospace, monospace;
   text-align: center;
@@ -579,7 +579,7 @@ html.rift-dragging * {
 .arxiv-list {
   max-height: 230px;
   overflow-y: auto;
-  margin: 0 20px;
+  margin: 12px 20px 0;
   padding-right: 4px;
   border-top: 1px solid rgba(200, 170, 110, 0.25);
 }
