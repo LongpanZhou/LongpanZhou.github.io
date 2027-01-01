@@ -511,6 +511,10 @@ const ARXIV_SPOTS = {
 // How long after a view is opened its panel comes: just enough for the camera to be under way
 const VIEW_PANEL_MS = 120
 
+// The auto camera climbs at least this fast (units per second) until it is this high, clear of the trees
+const TAKE_OFF_Y = 14
+const TAKE_OFF_SPEED = 1.5
+
 function CameraController({ controlsRef, mapReady, goingHome, projectsMode, freeView, arxivCompare, onArxivPage, startCinema, onNearHome }: {
   controlsRef: React.MutableRefObject<any>,
   mapReady: boolean, // the first fly-in waits for the map, looking down on where it will be
@@ -998,6 +1002,10 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
       movementVec.current.copy(directionVec.current).multiplyScalar(speedVariation)
       autoVel.current.lerp(movementVec.current, 1 - Math.exp(-1.5 * dt))
       camera.position.addScaledVector(autoVel.current, dt)
+      // Near the ground it only ever climbs. It sets off from close to the point it looks at, and the orbit
+      // controls, which keep their distance from that point, could otherwise push it down through the map.
+      if (camera.position.y < TAKE_OFF_Y) camera.position.y += TAKE_OFF_SPEED * dt
+      const lowest = Math.min(camera.position.y, TAKE_OFF_Y)
 
       if (controlsRef.current) {
         const offsetX = Math.sin(time * rotationSpeed.current * 2) * 15
@@ -1014,6 +1022,7 @@ function CameraController({ controlsRef, mapReady, goingHome, projectsMode, free
         controlsRef.current.target.lerp(lookTargetVec.current, lerpAmount)
         controlsRef.current.update()
       }
+      if (camera.position.y < lowest) camera.position.y = lowest
 
       throttledUpdate(now)
       return
