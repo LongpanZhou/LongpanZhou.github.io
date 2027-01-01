@@ -1,15 +1,16 @@
 import type * as THREE from 'three'
+import { modelPlaced } from './loading'
 import { onRevealed } from './monsterClips'
 
-// The towers and nexuses are built up in one wave: both nexuses at the same moment, then the turrets beside
-// them, and so on outwards from both bases until the two sides meet in the middle. The two sides mirror each
-// other, so the structures are taken in pairs, the n-th nearest to one base with the n-th nearest to the
-// other, and a pair starts together even where one stands a step further out.
+// The towers and nexuses are built one after the other, on both sides of the map at once: the two nexuses
+// first, then the turrets beside them, and so on from both bases until the two sides meet in the middle. The
+// two sides mirror each other, so the n-th nearest to one base goes up together with the n-th nearest to the
+// other. The camera waits for the last pair: a structure counts as loaded once it stands.
 
-const SPEED = 45 // world units a second that the wave travels; the outermost towers stand 90 from their base
-const BUILD_S = 3.2 // how long each structure takes to build
+const NEXT_S = 0.28 // from one pair to the next
+const BUILD_S = 1.5 // how long each structure takes to build
 const LIES_STILL_S = 7.5 // a tower's pieces barely stir for the first half of its 15-second clip: that is skipped
-const PATIENCE_MS = 10_000 // the wave starts without a structure that has not turned up by then
+const PATIENCE_MS = 30_000 // the wave starts without a structure that has not turned up by then
 
 interface Structure {
   id: string
@@ -48,9 +49,7 @@ export function expectStructures(list: Structure[]) {
       sides[a <= b ? 0 : 1].push({ id: s.id, away: Math.min(a, b) })
     }
     sides.forEach((side) => side.sort((a, b) => a.away - b.away))
-    sides.forEach((side, i) =>
-      side.forEach((s, n) => turns.set(s.id, (s.away + (sides[1 - i][n]?.away ?? s.away)) / 2 / SPEED)),
-    )
+    for (const side of sides) side.forEach((s, n) => turns.set(s.id, n * NEXT_S))
   }
   startWhenReady()
 }
@@ -75,9 +74,16 @@ function schedule(id: string) {
     const build = waiting.get(id)
     waiting.delete(id)
     build?.()
+    // By the clock: one that is out of view is not animated, and so never says that it is done
+    window.setTimeout(() => modelPlaced(id), BUILD_S * 1000)
   }
   if (left <= 0) go()
   else timers.set(id, window.setTimeout(go, left))
+}
+
+/** This one's model could not be loaded: the others do not wait for it. */
+export function structureFailed(id: string) {
+  if (turns.delete(id)) startWhenReady()
 }
 
 /** Calls `build` when it is this structure's turn, at once if that has passed. Returns what calls it off. */

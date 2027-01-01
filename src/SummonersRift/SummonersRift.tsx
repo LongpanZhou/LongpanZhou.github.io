@@ -1785,12 +1785,11 @@ function SummonersRift() {
 
   // Camera spawn at random position - use lazy initialization for initial state
   const [initialCamera] = useState(() => {
-    const position = {
-      x: -170 + Math.random() * (35 - (-170)),
-      y: 40 + Math.random() * 60,
-      z: -40 + Math.random() * (160 - (-40))
-    }
-    return position
+    // Beside the middle lane, on either side of it, so that both bases are in view, one left and one right,
+    // while the map loads and its towers go up
+    const side = Math.random() < 0.5 ? 1 : -1
+    const away = side * (58 + Math.random() * 8)
+    return { x: -70 + away, y: 78 + Math.random() * 12, z: 66 + away }
   })
   
   // Initialize camera state on mount only

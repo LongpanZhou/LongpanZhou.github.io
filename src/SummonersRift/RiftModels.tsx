@@ -15,7 +15,7 @@ import { BAKED_POSES } from './riftPoses'
 import { EDITOR_ENABLED, editState, editorStore, loadAdded, loadOpenToolbars, loadDeleted, loadLocked, loadNames, dropStaleLayout, loadOverrides, loadPaths, loadTypeScales, saveAdded, saveOpenToolbars, saveDeleted, saveLocked, saveNames, saveOverrides, savePaths, saveTypeScales } from './riftEdit'
 import type { AddedEntry, InventoryTile, PathPoints, Pose } from './riftEdit'
 import ModelBoundary from './ModelBoundary'
-import { expectStructures, isStructure, onBuildTurn, prepareBuild } from './buildWave'
+import { expectStructures, isStructure, onBuildTurn, prepareBuild, structureFailed } from './buildWave'
 import { expectModels, modelPlaced } from './loading'
 import { useModelSleep, useSleepyAnimations, viewRadius } from './modelSleep'
 import './RiftLock.css'
@@ -611,7 +611,7 @@ function MonsterModel({
   const scene = useMemo(() => fittedInstance(url, gltf.scene, height), [url, gltf, height])
   const structure = isStructure(url)
   const { awake, step, waited } = useModelSleep(root, height, structure) // out of view, it neither animates nor updates its bones
-  useShadersFirst(root, scene, entityId)
+  useShadersFirst(root, scene, structure ? undefined : entityId) // a structure counts once it is built
   const { actions, mixer } = useSleepyAnimations(gltf.animations, root, awake, step)
   const plan = useMemo(() => planClips(gltf.animations.map((a) => a.name), clip), [gltf.animations, clip])
   const epic = useMemo(() => isEpicModel(url), [url])
@@ -661,6 +661,8 @@ function MonsterModel({
       } else if (current && current !== action) current.stop()
       action.play()
       current = action
+      // Stopping a clip puts the bones back to rest: the next one's first pose at once, or that is seen for a frame
+      if (stateful) mixer.update(0)
     }
     // The meshes that show: the standing ones, or the ones a clip moves (a tower's Respawn moves its broken
     // pieces, a nexus's Death its destroyed mesh)
@@ -1322,7 +1324,10 @@ function Placed({ item, pose }: { item: Item; pose: Pose }) {
             }
       }
     >
-      <ModelBoundary name={edit.names[item.id] || item.name} onFail={() => modelPlaced(item.id)}>
+      <ModelBoundary name={edit.names[item.id] || item.name} onFail={() => {
+          structureFailed(item.id)
+          modelPlaced(item.id)
+        }}>
         <Suspense fallback={null}>{body}</Suspense>
       </ModelBoundary>
       {/* The box stands on a point above the head, so it grows upward however tall it gets (folded, with the
